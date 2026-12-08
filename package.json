@@ -1,0 +1,37 @@
+{
+  "name": "streamdrop-ott",
+  "version": "1.0.0",
+  "description": "StreamDrop — Live India OTT Releases PWA for Netflix, Prime Video, JioHotstar, Aha, ZEE5, SonyLIV, ETV Win, Sun NXT & Apple TV+ (Telugu, English & Hindi)",
+  "main": "server.js",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "compression": "^1.8.0",
+    "express": "^4.21.2"
+  },
+  "keywords": [
+    "ott",
+    "india",
+    "netflix",
+    "prime-video",
+    "jiohotstar",
+    "aha",
+    "zee5",
+    "sonyliv",
+    "etv-win",
+    "sun-nxt",
+    "apple-tv",
+    "telugu",
+    "hindi",
+    "english",
+    "pwa",
+    "justwatch"
+  ],
+  "license": "MIT"
+}

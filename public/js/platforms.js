@@ -1,0 +1,91 @@
+export const CLIENT_PLATFORMS = [
+  { id: 'nfx', name: 'Netflix', shortLabel: 'Netflix', color: '#E50914', textColor: '#FFFFFF', webHome: 'https://www.netflix.com/in/' },
+  { id: 'prv', name: 'Prime Video', shortLabel: 'Prime Video', color: '#00A8E1', textColor: '#05151E', webHome: 'https://www.primevideo.com/' },
+  { id: 'jhs', name: 'JioHotstar', shortLabel: 'JioHotstar', color: '#1F80E0', textColor: '#FFFFFF', webHome: 'https://www.hotstar.com/in/home' },
+  { id: 'aha', name: 'Aha', shortLabel: 'aha', color: '#FF6600', textColor: '#FFFFFF', webHome: 'https://www.aha.video/' },
+  { id: 'zee', name: 'ZEE5', shortLabel: 'ZEE5', color: '#D8D8E0', textColor: '#111114', webHome: 'https://www.zee5.com/' },
+  { id: 'snl', name: 'SonyLIV', shortLabel: 'SonyLIV', color: '#F27B21', textColor: '#111114', webHome: 'https://www.sonyliv.com/' },
+  { id: 'etv', name: 'ETV Win', shortLabel: 'ETV Win', color: '#D62828', textColor: '#FFFFFF', webHome: 'https://www.etvwin.com/' },
+  { id: 'snx', name: 'Sun NXT', shortLabel: 'Sun NXT', color: '#F5A623', textColor: '#111114', webHome: 'https://www.sunnxt.com/' },
+  { id: 'atp', name: 'Apple TV+', shortLabel: 'Apple TV+', color: '#F5F5F7', textColor: '#111114', webHome: 'https://tv.apple.com/in' }
+];
+
+export const CLIENT_PLATFORM_MAP = Object.fromEntries(CLIENT_PLATFORMS.map((p) => [p.id, p]));
+
+export const LANGUAGE_LABELS = {
+  te: 'Telugu',
+  en: 'English',
+  hi: 'Hindi'
+};
+
+function detectOS() {
+  const ua = navigator.userAgent || '';
+  if (/android/i.test(ua)) return 'android';
+  if (/iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+    return 'ios';
+  }
+  return 'desktop';
+}
+
+/**
+ * Launches either the native OTT app URI (with automatic exact web URL fallback)
+ * when Direct App Launch is ON, or opens the exact OTT title web URL when OFF.
+ */
+export function launchOttOffer(offer, title, directAppEnabled, notify) {
+  if (!offer) return;
+  const webUrl = offer.webUrl || CLIENT_PLATFORM_MAP[offer.platformId]?.webHome;
+  const platformName = offer.platformName || offer.shortLabel || 'OTT';
+
+  if (!directAppEnabled) {
+    window.open(webUrl, '_blank', 'noopener,noreferrer');
+    return;
+  }
+
+  const os = detectOS();
+
+  if (os === 'android' && offer.androidIntent && offer.androidIntent.startsWith('intent://')) {
+    notify?.(`Opening ${platformName} app for "${title}"…`);
+    window.location.href = offer.androidIntent;
+    return;
+  }
+
+  if (os === 'ios' && offer.iosUri) {
+    if (offer.iosUri.startsWith('https://')) {
+      // Universal Link (e.g., Apple TV+)
+      window.open(offer.iosUri, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    notify?.(`Launching ${platformName} app…`);
+    let fellBack = false;
+    const started = Date.now();
+    const timer = setTimeout(() => {
+      if (!fellBack && document.visibilityState === 'visible' && Date.now() - started < 2400) {
+        fellBack = true;
+        window.open(webUrl, '_blank', 'noopener,noreferrer');
+      }
+    }, 1350);
+
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        fellBack = true;
+        clearTimeout(timer);
+        document.removeEventListener('visibilitychange', onVisChange);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    window.location.href = offer.iosUri;
+    return;
+  }
+
+  // Desktop: open exact OTT title URL directly (native scheme handlers are unreliable on desktop browsers)
+  window.open(webUrl, '_blank', 'noopener,noreferrer');
+  notify?.(`Opened exact ${platformName} title page (Direct App URI active on mobile)`);
+}
+
+export function triggerNativeAppUri(offer, notify) {
+  if (!offer) return;
+  const target = offer.appUri || offer.iosUri || offer.webUrl;
+  if (!target) return;
+  notify?.(`Invoking native URI: ${target.slice(0, 42)}…`);
+  window.location.href = target;
+}

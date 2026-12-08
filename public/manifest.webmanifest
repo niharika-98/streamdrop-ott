@@ -1,0 +1,32 @@
+{
+  "name": "StreamDrop — Live India OTT Releases",
+  "short_name": "StreamDrop",
+  "description": "Live daily India OTT drops across Netflix, Prime Video, JioHotstar, Aha, ZEE5, SonyLIV, ETV Win, Sun NXT & Apple TV+ for Telugu, English & Hindi.",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0D0D0F",
+  "theme_color": "#0D0D0F",
+  "categories": ["entertainment", "movies", "lifestyle"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
