@@ -52,18 +52,26 @@
       </div>
 
       <div class="header-actions">
-        <label class="app-launch-toggle" id="direct-app-label" title="Launch native OTT app URI on mobile (with automatic exact web URL fallback)">
-          <input type="checkbox" id="direct-app-toggle" />
+        <label class="app-launch-toggle is-active" id="direct-app-label" title="Launch native OTT app URI directly (with automatic exact web URL fallback)">
+          <input type="checkbox" id="direct-app-toggle" checked />
           <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
           <span>Direct App</span>
         </label>
 
-        <button type="button" class="hdr-btn" id="watchlist-btn" aria-pressed="false">
+        <button type="button" class="hdr-btn" id="watchlist-btn" aria-pressed="false" title="View your Wishlist">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
           </svg>
-          <span class="hdr-label-desktop">Watchlist</span>
+          <span class="hdr-label-desktop">Wishlist</span>
           <span class="count-pill" id="watchlist-count">0</span>
+        </button>
+
+        <button type="button" class="hdr-btn" id="account-btn" title="Sign in to manage Wishlist, Likes &amp; Watched">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <span id="account-btn-label">Sign In</span>
         </button>
 
         <button type="button" class="hdr-btn btn-share-primary" id="header-share-btn">
@@ -74,7 +82,7 @@
             <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
             <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
           </svg>
-          <span class="hdr-label-desktop">Share with Friends</span>
+          <span class="hdr-label-desktop">Share</span>
         </button>
 
         <button type="button" class="hdr-btn" id="pwa-install-btn" title="Install StreamDrop as a mobile or desktop app">
@@ -144,6 +152,13 @@
             <button type="button" class="seg-btn is-active" data-type="all">All</button>
             <button type="button" class="seg-btn" data-type="movie">Movies</button>
             <button type="button" class="seg-btn" data-type="series">Web Series</button>
+          </div>
+
+          <div class="segmented-group" id="library-filter" role="group" aria-label="Filter by Personal Library">
+            <button type="button" class="seg-btn is-active" data-list="all">Feed</button>
+            <button type="button" class="seg-btn" data-list="wishlist">Wishlist <span class="chip-count" id="lib-wishlist-count">0</span></button>
+            <button type="button" class="seg-btn" data-list="liked">Liked <span class="chip-count" id="lib-liked-count">0</span></button>
+            <button type="button" class="seg-btn" data-list="watched">Watched <span class="chip-count" id="lib-watched-count">0</span></button>
           </div>
 
           <select id="sort-select" class="window-select" aria-label="Sort releases by">
@@ -366,6 +381,17 @@
     </div>
   </div>
 
+  <!-- Account / Login Modal -->
+  <div class="modal-backdrop" id="account-modal" role="dialog" aria-modal="true" aria-labelledby="account-modal-heading" hidden>
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="account-modal-heading">StreamDrop Account</h2>
+        <button type="button" class="modal-close" data-close-modal="account-modal" aria-label="Close account dialog">&times;</button>
+      </div>
+      <div class="modal-body" id="account-modal-body"></div>
+    </div>
+  </div>
+
   <!-- Mobile App Bottom Tab Bar -->
   <nav class="mobile-tab-bar" id="mobile-tab-bar" aria-label="Mobile App Navigation">
     <button type="button" class="mobile-tab is-active" data-tab="grid">
@@ -388,22 +414,19 @@
       </svg>
       <span>Timeline</span>
     </button>
-    <button type="button" class="mobile-tab" data-tab="watchlist">
+    <button type="button" class="mobile-tab" data-tab="wishlist">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
       </svg>
       <span class="mobile-tab-badge" id="mobile-watchlist-badge" hidden>0</span>
-      <span>Watchlist</span>
+      <span>Wishlist</span>
     </button>
-    <button type="button" class="mobile-tab" data-tab="share">
+    <button type="button" class="mobile-tab" data-tab="account">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <circle cx="18" cy="5" r="3"></circle>
-        <circle cx="6" cy="12" r="3"></circle>
-        <circle cx="18" cy="19" r="3"></circle>
-        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
-        <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+        <circle cx="12" cy="7" r="4"></circle>
       </svg>
-      <span>Share</span>
+      <span id="mobile-account-label">Account</span>
     </button>
     <button type="button" class="mobile-tab" data-tab="app">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

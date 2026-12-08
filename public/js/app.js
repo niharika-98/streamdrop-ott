@@ -12,10 +12,10 @@ import {
   getSavedApiBase,
   setSavedApiBase
 } from './app-bridge.js';
+import { createAccountManager } from './account.js';
 
 const STORAGE_KEYS = {
-  WATCHLIST: 'streamdrop_watchlist_v1',
-  DIRECT_APP: 'streamdrop_direct_app_v1',
+  DIRECT_APP: 'streamdrop_direct_app_v2',
   TMDB_KEY: 'streamdrop_tmdb_key_v1'
 };
 
@@ -29,15 +29,15 @@ const state = {
   lang: 'all', // 'all' | 'te' | 'en' | 'hi'
   platforms: new Set(), // empty = all platforms
   type: 'all', // 'all' | 'movie' | 'series'
+  list: 'all', // 'all' | 'wishlist' | 'liked' | 'watched'
   sort: 'ott', // 'ott' | 'release'
   days: 14,
   q: '',
-  watchlistOnly: false,
-  directApp: false,
+  directApp: true, // Always ON by default
   openTitleId: null,
   // Persisted client data
-  watchlist: loadWatchlist(),
-  tmdbKey: localStorage.getItem(STORAGE_KEYS.TMDB_KEY) || ''
+  tmdbKey: localStorage.getItem(STORAGE_KEYS.TMDB_KEY) || '',
+  authTab: 'login' // 'login' | 'signup'
 };
 
 // DOM References
@@ -48,6 +48,8 @@ const els = {
   directAppLabel: document.getElementById('direct-app-label'),
   watchlistBtn: document.getElementById('watchlist-btn'),
   watchlistCount: document.getElementById('watchlist-count'),
+  accountBtn: document.getElementById('account-btn'),
+  accountBtnLabel: document.getElementById('account-btn-label'),
   headerShareBtn: document.getElementById('header-share-btn'),
   refreshBtn: document.getElementById('refresh-btn'),
   settingsBtn: document.getElementById('settings-btn'),
@@ -65,6 +67,10 @@ const els = {
   platformRail: document.getElementById('platform-rail'),
   langFilter: document.getElementById('lang-filter'),
   typeFilter: document.getElementById('type-filter'),
+  libraryFilter: document.getElementById('library-filter'),
+  libWishlistCount: document.getElementById('lib-wishlist-count'),
+  libLikedCount: document.getElementById('lib-liked-count'),
+  libWatchedCount: document.getElementById('lib-watched-count'),
   sortSelect: document.getElementById('sort-select'),
   windowSelect: document.getElementById('window-select'),
   viewGridBtn: document.getElementById('view-grid-btn'),
@@ -82,6 +88,9 @@ const els = {
   installModal: document.getElementById('install-modal'),
   installNativeCtaWrap: document.getElementById('install-native-cta-wrap'),
   installTriggerBtn: document.getElementById('install-trigger-btn'),
+  accountModal: document.getElementById('account-modal'),
+  accountModalHeading: document.getElementById('account-modal-heading'),
+  accountModalBody: document.getElementById('account-modal-body'),
 
   tmdbKeyInput: document.getElementById('tmdb-key-input'),
   apiBaseInput: document.getElementById('api-base-input'),
@@ -92,6 +101,7 @@ const els = {
 
   mobileTabBar: document.getElementById('mobile-tab-bar'),
   mobileWatchlistBadge: document.getElementById('mobile-watchlist-badge'),
+  mobileAccountLabel: document.getElementById('mobile-account-label'),
   toastRegion: document.getElementById('toast-region')
 };
 
@@ -116,34 +126,77 @@ function showToast(message) {
   }, 2600);
 }
 
-function loadWatchlist() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.WATCHLIST);
-    const parsed = raw ? JSON.parse(raw) : {};
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
+function getInitials(name = '') {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'SD';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+const account = createAccountManager({
+  showToast,
+  onChange() {
+    updateAccountUI();
+    updateLibraryBadges();
+    renderAll();
+    if (!els.detailModal.hidden && state.openTitleId) {
+      const rel = findReleaseById(state.openTitleId);
+      if (rel) renderDetailModal(rel);
+    }
+    if (!els.accountModal.hidden) {
+      renderAccountModal();
+    }
+  }
+});
+
+// ============================================================================
+// Account & Personal Library Actions (Wishlist, Like, Already Watched)
+// ============================================================================
+
+function updateAccountUI() {
+  const user = account.getUser();
+  if (user) {
+    const initials = getInitials(user.name || user.email);
+    els.accountBtn.classList.add('is-active');
+    els.accountBtn.innerHTML = `
+      <span class="avatar-dot" aria-hidden="true">${escapeHtml(initials)}</span>
+      <span class="hdr-label-desktop">${escapeHtml(user.name)}</span>
+    `;
+    if (els.mobileAccountLabel) {
+      els.mobileAccountLabel.textContent = user.name.split(' ')[0].slice(0, 9);
+    }
+  } else {
+    els.accountBtn.classList.remove('is-active');
+    els.accountBtn.innerHTML = `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+        <circle cx="12" cy="7" r="4"></circle>
+      </svg>
+      <span>Sign In</span>
+    `;
+    if (els.mobileAccountLabel) {
+      els.mobileAccountLabel.textContent = 'Sign In';
+    }
   }
 }
 
-function saveWatchlist() {
-  try {
-    localStorage.setItem(STORAGE_KEYS.WATCHLIST, JSON.stringify(state.watchlist));
-  } catch {
-    // Ignore storage quota errors
-  }
-  updateWatchlistBadge();
-}
+function updateLibraryBadges() {
+  const counts = account.getCounts();
+  els.watchlistCount.textContent = String(counts.wishlist);
+  els.watchlistBtn.classList.toggle('is-active', state.list === 'wishlist');
+  els.watchlistBtn.setAttribute('aria-pressed', String(state.list === 'wishlist'));
 
-function updateWatchlistBadge() {
-  const count = Object.keys(state.watchlist).length;
-  els.watchlistCount.textContent = String(count);
-  els.watchlistBtn.classList.toggle('is-active', state.watchlistOnly);
-  els.watchlistBtn.setAttribute('aria-pressed', String(state.watchlistOnly));
+  if (els.libWishlistCount) els.libWishlistCount.textContent = String(counts.wishlist);
+  if (els.libLikedCount) els.libLikedCount.textContent = String(counts.liked);
+  if (els.libWatchedCount) els.libWatchedCount.textContent = String(counts.watched);
+
+  for (const btn of els.libraryFilter.querySelectorAll('[data-list]')) {
+    btn.classList.toggle('is-active', btn.dataset.list === state.list);
+  }
 
   if (els.mobileWatchlistBadge) {
-    els.mobileWatchlistBadge.textContent = String(count);
-    els.mobileWatchlistBadge.hidden = count === 0;
+    els.mobileWatchlistBadge.textContent = String(counts.wishlist);
+    els.mobileWatchlistBadge.hidden = counts.wishlist === 0;
   }
   updateMobileTabHighlight();
 }
@@ -153,27 +206,204 @@ function updateMobileTabHighlight() {
   for (const tab of els.mobileTabBar.querySelectorAll('.mobile-tab')) {
     const name = tab.dataset.tab;
     const isActive =
-      (name === 'watchlist' && state.watchlistOnly) ||
-      (name === 'grid' && !state.watchlistOnly && state.view === 'grid') ||
-      (name === 'timeline' && !state.watchlistOnly && state.view === 'timeline');
+      (name === 'wishlist' && state.list === 'wishlist') ||
+      (name === 'grid' && state.list === 'all' && state.view === 'grid') ||
+      (name === 'timeline' && state.list === 'all' && state.view === 'timeline');
     tab.classList.toggle('is-active', isActive);
   }
 }
 
-function toggleWatchlist(release) {
+function handleToggleBucket(bucket, release) {
   if (!release) return;
-  if (state.watchlist[release.id]) {
-    delete state.watchlist[release.id];
-    showToast(`Removed "${release.title}" from Watchlist`);
-  } else {
-    state.watchlist[release.id] = release;
-    showToast(`Saved "${release.title}" to Watchlist`);
+  const added = account.toggleItem(bucket, release);
+  const labels = {
+    wishlist: added ? `Added "${release.title}" to Wishlist` : `Removed "${release.title}" from Wishlist`,
+    liked: added ? `Liked "${release.title}"` : `Removed like on "${release.title}"`,
+    watched: added
+      ? `Marked "${release.title}" as Watched — moved to bottom`
+      : `Unmarked "${release.title}" as Watched`
+  };
+  showToast(labels[bucket]);
+}
+
+function openAccountModal(defaultTab = 'login') {
+  state.authTab = defaultTab;
+  renderAccountModal();
+  els.accountModal.hidden = false;
+}
+
+function closeAccountModal() {
+  els.accountModal.hidden = true;
+}
+
+function renderAccountModal() {
+  const session = account.getSession();
+  const user = session?.user;
+  const counts = account.getCounts();
+
+  if (user) {
+    els.accountModalHeading.textContent = 'Your StreamDrop Account';
+    const syncLabel =
+      session.syncMode === 'cloud-kv'
+        ? 'Cloud Synced (Vercel KV)'
+        : session.syncMode === 'server-file'
+          ? 'Server Synced'
+          : 'Synced on Device · Use Sync Code for other devices';
+
+    els.accountModalBody.innerHTML = `
+      <div class="account-profile-card">
+        <div class="account-avatar-lg">${escapeHtml(getInitials(user.name || user.email))}</div>
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:1.02rem;font-weight:700;">${escapeHtml(user.name)}</div>
+          <div style="font-size:0.8rem;color:var(--text-secondary);word-break:break-all;">${escapeHtml(user.email)}</div>
+          <div style="font-family:var(--font-mono);font-size:0.7rem;color:var(--accent-emerald);margin-top:3px;">${escapeHtml(syncLabel)}</div>
+        </div>
+      </div>
+
+      <div class="account-stats-grid">
+        <button type="button" class="account-stat-btn" data-jump-list="wishlist">
+          <span class="account-stat-num">${counts.wishlist}</span>
+          <span class="account-stat-label">Wishlist</span>
+        </button>
+        <button type="button" class="account-stat-btn" data-jump-list="liked">
+          <span class="account-stat-num">${counts.liked}</span>
+          <span class="account-stat-label">Liked</span>
+        </button>
+        <button type="button" class="account-stat-btn" data-jump-list="watched">
+          <span class="account-stat-num">${counts.watched}</span>
+          <span class="account-stat-label">Watched</span>
+        </button>
+      </div>
+
+      <div class="sync-code-box">
+        <div style="font-size:0.82rem;font-weight:700;">Transfer Wishlist, Likes &amp; Watched to Another Device</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="secondary-btn" id="copy-sync-code-btn" style="height:36px;font-size:0.8rem;">Copy Sync Code</button>
+          <button type="button" class="secondary-btn" id="toggle-import-sync-btn" style="height:36px;font-size:0.8rem;">Restore Sync Code</button>
+        </div>
+        <div id="import-sync-wrap" hidden style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+          <textarea id="import-sync-input" class="share-message-box" rows="2" placeholder="Paste Sync Code from your other device..."></textarea>
+          <button type="button" class="primary-btn" id="apply-sync-code-btn" style="height:36px;">Merge &amp; Restore</button>
+        </div>
+      </div>
+
+      <div class="settings-actions">
+        <button type="button" class="secondary-btn" data-close-modal="account-modal">Done</button>
+        <button type="button" class="primary-btn" id="account-logout-btn">Sign Out</button>
+      </div>
+    `;
+
+    for (const btn of els.accountModalBody.querySelectorAll('[data-jump-list]')) {
+      btn.addEventListener('click', () => {
+        state.list = btn.dataset.jumpList;
+        applyControlsFromState();
+        syncStateToURL();
+        renderAll();
+        closeAccountModal();
+      });
+    }
+
+    document.getElementById('copy-sync-code-btn')?.addEventListener('click', async () => {
+      const code = account.exportSyncCode();
+      try {
+        await navigator.clipboard.writeText(code);
+        showToast('Sync Code copied — paste on your other device');
+      } catch {
+        showToast('Unable to copy automatically');
+      }
+    });
+
+    document.getElementById('toggle-import-sync-btn')?.addEventListener('click', () => {
+      const wrap = document.getElementById('import-sync-wrap');
+      if (wrap) wrap.hidden = !wrap.hidden;
+    });
+
+    document.getElementById('apply-sync-code-btn')?.addEventListener('click', () => {
+      const input = document.getElementById('import-sync-input');
+      try {
+        account.importSyncCode(input?.value || '');
+        closeAccountModal();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById('account-logout-btn')?.addEventListener('click', () => {
+      account.logout();
+      renderAccountModal();
+    });
+    return;
   }
-  saveWatchlist();
-  renderAll();
-  if (!els.detailModal.hidden && state.openTitleId === release.id) {
-    renderDetailModal(release);
+
+  // Logged-out Login / Create Account UI
+  els.accountModalHeading.textContent = state.authTab === 'signup' ? 'Create StreamDrop Account' : 'Sign In to StreamDrop';
+  els.accountModalBody.innerHTML = `
+    <div class="auth-tabs" role="tablist">
+      <button type="button" class="auth-tab ${state.authTab === 'login' ? 'is-active' : ''}" data-auth-tab="login">Sign In</button>
+      <button type="button" class="auth-tab ${state.authTab === 'signup' ? 'is-active' : ''}" data-auth-tab="signup">Create Account</button>
+    </div>
+
+    <div class="settings-note">
+      Save your <strong>Wishlist</strong>, <strong>Likes</strong>, and <strong>Already Watched</strong> titles under your profile. Any items you've already marked (${counts.wishlist} wishlist · ${counts.liked} liked · ${counts.watched} watched) merge in automatically.
+    </div>
+
+    <form class="auth-form" id="auth-form">
+      ${
+        state.authTab === 'signup'
+          ? `<div>
+              <label class="field-label" for="auth-name-input">Name</label>
+              <input type="text" id="auth-name-input" class="field-input" placeholder="e.g. Niharika" required autocomplete="name" />
+            </div>`
+          : ''
+      }
+      <div>
+        <label class="field-label" for="auth-email-input">Email</label>
+        <input type="email" id="auth-email-input" class="field-input" placeholder="you@example.com" required autocomplete="email" />
+      </div>
+      <div>
+        <label class="field-label" for="auth-password-input">Password</label>
+        <input type="password" id="auth-password-input" class="field-input" placeholder="At least 4 characters" minlength="4" required autocomplete="${state.authTab === 'signup' ? 'new-password' : 'current-password'}" />
+      </div>
+      <div class="settings-status is-err" id="auth-error-box" hidden></div>
+      <button type="submit" class="primary-btn" id="auth-submit-btn" style="width:100%;height:42px;">
+        ${state.authTab === 'signup' ? 'Create Account & Save Library' : 'Sign In'}
+      </button>
+    </form>
+  `;
+
+  for (const tabBtn of els.accountModalBody.querySelectorAll('[data-auth-tab]')) {
+    tabBtn.addEventListener('click', () => {
+      state.authTab = tabBtn.dataset.authTab;
+      renderAccountModal();
+    });
   }
+
+  document.getElementById('auth-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('auth-error-box');
+    const submitBtn = document.getElementById('auth-submit-btn');
+    const email = document.getElementById('auth-email-input')?.value || '';
+    const password = document.getElementById('auth-password-input')?.value || '';
+    const name = document.getElementById('auth-name-input')?.value || '';
+
+    errBox.hidden = true;
+    submitBtn.disabled = true;
+    submitBtn.textContent = state.authTab === 'signup' ? 'Creating account…' : 'Signing in…';
+
+    try {
+      if (state.authTab === 'signup') {
+        await account.signup({ name, email, password });
+      } else {
+        await account.login({ email, password });
+      }
+      closeAccountModal();
+    } catch (err) {
+      errBox.textContent = err.message || 'Authentication failed';
+      errBox.hidden = false;
+      submitBtn.disabled = false;
+      submitBtn.textContent = state.authTab === 'signup' ? 'Create Account & Save Library' : 'Sign In';
+    }
+  });
 }
 
 // ============================================================================
@@ -201,6 +431,15 @@ function readStateFromURL() {
   const type = params.get('type');
   state.type = ['movie', 'series'].includes(type) ? type : 'all';
 
+  const listParam = params.get('list');
+  if (['wishlist', 'liked', 'watched'].includes(listParam)) {
+    state.list = listParam;
+  } else if (params.get('watchlist') === '1') {
+    state.list = 'wishlist';
+  } else {
+    state.list = 'all';
+  }
+
   const sort = params.get('sort');
   state.sort = sort === 'release' ? 'release' : 'ott';
 
@@ -208,13 +447,14 @@ function readStateFromURL() {
   state.days = [7, 14, 30].includes(days) ? days : 14;
 
   state.q = (params.get('q') || '').trim();
-  state.watchlistOnly = params.get('watchlist') === '1';
 
+  // Direct App is ALWAYS enabled by default unless explicitly turned off
   const directParam = params.get('directApp');
-  if (directParam === '1' || directParam === '0') {
+  if (directParam === '0' || directParam === '1') {
     state.directApp = directParam === '1';
   } else {
-    state.directApp = localStorage.getItem(STORAGE_KEYS.DIRECT_APP) === '1';
+    const saved = localStorage.getItem(STORAGE_KEYS.DIRECT_APP);
+    state.directApp = saved === null ? true : saved === '1';
   }
 
   state.openTitleId = params.get('title') || null;
@@ -226,11 +466,12 @@ function syncStateToURL() {
   if (state.lang !== 'all') params.set('lang', state.lang);
   if (state.platforms.size > 0) params.set('platform', [...state.platforms].join(','));
   if (state.type !== 'all') params.set('type', state.type);
+  if (state.list !== 'all') params.set('list', state.list);
   if (state.sort !== 'ott') params.set('sort', state.sort);
   if (state.days !== 14) params.set('days', String(state.days));
   if (state.q) params.set('q', state.q);
-  if (state.watchlistOnly) params.set('watchlist', '1');
-  if (state.directApp) params.set('directApp', '1');
+  // Direct App defaults to ON, so only emit param when explicitly switched OFF
+  if (!state.directApp) params.set('directApp', '0');
   if (state.openTitleId) params.set('title', state.openTitleId);
 
   const qs = params.toString();
@@ -260,13 +501,16 @@ function applyControlsFromState() {
   els.viewTimelineBtn.classList.toggle('is-active', state.view === 'timeline');
   els.viewTimelineBtn.setAttribute('aria-pressed', String(state.view === 'timeline'));
 
-  updateWatchlistBadge();
+  updateAccountUI();
+  updateLibraryBadges();
   updateTmdbIndicators();
 }
 
 function getCurrentFilterSummary() {
   const parts = [];
-  if (state.watchlistOnly) parts.push('Watchlist');
+  if (state.list === 'wishlist') parts.push('Wishlist');
+  if (state.list === 'liked') parts.push('Liked');
+  if (state.list === 'watched') parts.push('Already Watched');
   if (state.platforms.size > 0) {
     parts.push([...state.platforms].map((id) => CLIENT_PLATFORM_MAP[id]?.name || id).join(' + '));
   } else {
@@ -316,7 +560,6 @@ async function fetchLiveReleases({ silent = false } = {}) {
       headers['X-TMDB-Key'] = state.tmdbKey;
     }
 
-    // Cache-busting timestamp + cache: 'no-store' guarantees fresh live drops on every open
     const endpoint = apiUrl(`/api/releases?days=${state.days}&sort=${state.sort}&_t=${Date.now()}`);
     const res = await fetch(endpoint, {
       method: 'GET',
@@ -334,15 +577,7 @@ async function fetchLiveReleases({ silent = false } = {}) {
     state.feedMeta = data;
     state.error = null;
 
-    // Refresh any saved watchlist snapshots with freshest links
-    let wlUpdated = false;
-    for (const rel of state.releases) {
-      if (state.watchlist[rel.id]) {
-        state.watchlist[rel.id] = rel;
-        wlUpdated = true;
-      }
-    }
-    if (wlUpdated) saveWatchlist();
+    account.refreshSnapshots(state.releases);
 
     els.feedSourceLabel.textContent = `${data.source} · Synced ${data.fetchedAt?.timeLabel || 'now'}`;
     if (data.twoYearCutoffDate && els.twoYearChip) {
@@ -370,7 +605,6 @@ async function fetchLiveReleases({ silent = false } = {}) {
     els.refreshBtn.classList.remove('is-loading');
     renderAll();
 
-    // If URL deep-linked to a specific title (?title=...), open its Detail Modal cleanly
     if (state.openTitleId) {
       const target = findReleaseById(state.openTitleId);
       if (target) {
@@ -381,16 +615,24 @@ async function fetchLiveReleases({ silent = false } = {}) {
 }
 
 function findReleaseById(id) {
-  return state.releases.find((r) => r.id === id) || state.watchlist[id] || null;
+  return state.releases.find((r) => r.id === id) || account.findSaved(id) || null;
 }
 
 // ============================================================================
-// Filtering, Sorting & Rendering
+// Filtering, Sorting (Already Watched -> Bottom) & Rendering
 // ============================================================================
 
 function sortReleasesList(list) {
   const copy = [...list];
+  const pushWatchedToBottom = state.list !== 'watched';
+
   copy.sort((a, b) => {
+    if (pushWatchedToBottom) {
+      const aWatched = account.has('watched', a.id) ? 1 : 0;
+      const bWatched = account.has('watched', b.id) ? 1 : 0;
+      if (aWatched !== bWatched) return aWatched - bWatched;
+    }
+
     if (state.sort === 'release') {
       const relDiff = (b.movieReleaseTimestampMs || 0) - (a.movieReleaseTimestampMs || 0);
       if (relDiff !== 0) return relDiff;
@@ -402,6 +644,7 @@ function sortReleasesList(list) {
       const relDiff = (b.movieReleaseTimestampMs || 0) - (a.movieReleaseTimestampMs || 0);
       if (relDiff !== 0) return relDiff;
     }
+
     const scoreA = (a.imdbScore || a.tmdbScore || 0) * 10 + Math.min(a.popularity || 0, 50);
     const scoreB = (b.imdbScore || b.tmdbScore || 0) * 10 + Math.min(b.popularity || 0, 50);
     return scoreB - scoreA;
@@ -410,8 +653,9 @@ function sortReleasesList(list) {
 }
 
 function getBaseDataset() {
-  if (!state.watchlistOnly) return state.releases;
-  return Object.values(state.watchlist);
+  if (state.list === 'all') return state.releases;
+  const lib = account.getLibrary();
+  return Object.values(lib[state.list] || {});
 }
 
 function getFilteredReleases() {
@@ -531,6 +775,18 @@ function bookmarkIcon(saved) {
     : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path></svg>`;
 }
 
+function heartIcon(liked) {
+  return liked
+    ? `<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"></path></svg>`
+    : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"></path></svg>`;
+}
+
+function watchedIcon(watched) {
+  return watched
+    ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`
+    : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>`;
+}
+
 function shareIcon() {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>`;
 }
@@ -539,81 +795,181 @@ function playIcon() {
   return `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>`;
 }
 
+function renderCardMarkup(rel, { mutedIfWatched = true } = {}) {
+  const wishlisted = account.has('wishlist', rel.id);
+  const liked = account.has('liked', rel.id);
+  const watched = account.has('watched', rel.id);
+  const primaryOffer = getPreferredOffer(rel);
+  const rating = rel.imdbScore || rel.tmdbScore;
+  const ratingLabel = rel.imdbScore ? `IMDb ${rel.imdbScore}` : (rel.tmdbScore ? `★ ${rel.tmdbScore}` : '');
+  const typeLabel = rel.type === 'series' ? (rel.seasonLabel || 'Series') : 'Movie';
+
+  return `
+    <article class="release-card ${watched && mutedIfWatched ? 'is-watched-card' : ''}" data-id="${escapeHtml(rel.id)}">
+      <div class="poster-frame" data-open-detail="${escapeHtml(rel.id)}">
+        ${
+          rel.posterUrl
+            ? `<img src="${escapeHtml(rel.posterUrl)}" alt="${escapeHtml(rel.displayTitle)} poster" loading="lazy" onerror="this.remove()" />`
+            : ''
+        }
+        <div class="poster-fallback" ${rel.posterUrl ? 'style="z-index:-1;"' : ''}>
+          <span class="poster-fallback-title">${escapeHtml(rel.displayTitle)}</span>
+        </div>
+
+        <div class="poster-top-overlay">
+          <div class="poster-platforms">${renderOttBadges(rel.offers, 2)}</div>
+          <div class="poster-quick-actions">
+            <button type="button" class="icon-fab ${watched ? 'is-watched' : ''}" data-toggle-bucket="watched" data-release-id="${escapeHtml(rel.id)}" title="${watched ? 'Unmark Watched' : 'Mark Already Watched (moves to bottom)'}" aria-label="${watched ? 'Unmark Watched' : 'Mark Already Watched'}">
+              ${watchedIcon(watched)}
+            </button>
+            <button type="button" class="icon-fab" data-share-release="${escapeHtml(rel.id)}" title="Share with Friends" aria-label="Share ${escapeHtml(rel.title)}">
+              ${shareIcon()}
+            </button>
+          </div>
+        </div>
+
+        <div class="poster-bottom-overlay">
+          <div style="display:flex;gap:5px;align-items:center;">
+            <span class="type-tag">${escapeHtml(typeLabel)}</span>
+            ${watched ? `<span class="watched-pill-badge">Watched</span>` : ''}
+          </div>
+          ${rating ? `<span class="rating-tag">${escapeHtml(ratingLabel)}</span>` : ''}
+        </div>
+      </div>
+
+      <div class="card-body">
+        <div class="card-ist-time">
+          <span>OTT: ${escapeHtml(rel.shortDate)} · ${escapeHtml(rel.releaseTimeIST)}</span>
+        </div>
+        ${
+          rel.movieReleaseLabel
+            ? `<div class="card-release-date">Released: <strong>${escapeHtml(rel.movieReleaseLabel)}</strong></div>`
+            : ''
+        }
+        <h2 class="card-title" data-open-detail="${escapeHtml(rel.id)}">${escapeHtml(rel.displayTitle)}</h2>
+        <div class="card-meta-row">
+          ${renderLanguagePills(rel)}
+        </div>
+
+        <div class="card-user-bar">
+          <button type="button" class="action-chip-btn ${wishlisted ? 'is-saved' : ''}" data-toggle-bucket="wishlist" data-release-id="${escapeHtml(rel.id)}" title="Save to Wishlist">
+            ${bookmarkIcon(wishlisted)}
+            <span>Wishlist</span>
+          </button>
+          <button type="button" class="action-chip-btn ${liked ? 'is-liked' : ''}" data-toggle-bucket="liked" data-release-id="${escapeHtml(rel.id)}" title="Like this title">
+            ${heartIcon(liked)}
+            <span>Like</span>
+          </button>
+          <button type="button" class="action-chip-btn ${watched ? 'is-watched' : ''}" data-toggle-bucket="watched" data-release-id="${escapeHtml(rel.id)}" title="Mark Already Watched">
+            ${watchedIcon(watched)}
+            <span>Watched</span>
+          </button>
+        </div>
+
+        <div class="card-actions">
+          <button type="button" class="watch-btn" data-watch-release="${escapeHtml(rel.id)}" data-platform-id="${escapeHtml(primaryOffer?.platformId || '')}">
+            ${playIcon()}
+            <span>${state.directApp ? 'Open' : 'Watch on'} ${escapeHtml(primaryOffer?.shortLabel || 'OTT')}</span>
+          </button>
+          <button type="button" class="card-share-inline" data-share-release="${escapeHtml(rel.id)}" title="Share ${escapeHtml(rel.title)}" aria-label="Share ${escapeHtml(rel.title)}">
+            ${shareIcon()}
+          </button>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
 function renderPosterGrid(items) {
-  const cards = items
-    .map((rel) => {
-      const saved = Boolean(state.watchlist[rel.id]);
-      const primaryOffer = getPreferredOffer(rel);
-      const rating = rel.imdbScore || rel.tmdbScore;
-      const ratingLabel = rel.imdbScore ? `IMDb ${rel.imdbScore}` : (rel.tmdbScore ? `★ ${rel.tmdbScore}` : '');
-      const typeLabel = rel.type === 'series' ? (rel.seasonLabel || 'Series') : 'Movie';
+  if (state.list === 'watched') {
+    els.container.innerHTML = `<div class="poster-grid">${items.map((r) => renderCardMarkup(r, { mutedIfWatched: false })).join('')}</div>`;
+    return;
+  }
 
-      return `
-        <article class="release-card" data-id="${escapeHtml(rel.id)}">
-          <div class="poster-frame" data-open-detail="${escapeHtml(rel.id)}">
-            ${
-              rel.posterUrl
-                ? `<img src="${escapeHtml(rel.posterUrl)}" alt="${escapeHtml(rel.displayTitle)} poster" loading="lazy" onerror="this.remove()" />`
-                : ''
-            }
-            <div class="poster-fallback" ${rel.posterUrl ? 'style="z-index:-1;"' : ''}>
-              <span class="poster-fallback-title">${escapeHtml(rel.displayTitle)}</span>
-            </div>
+  const unwatched = items.filter((r) => !account.has('watched', r.id));
+  const watched = items.filter((r) => account.has('watched', r.id));
 
-            <div class="poster-top-overlay">
-              <div class="poster-platforms">${renderOttBadges(rel.offers, 2)}</div>
-              <div class="poster-quick-actions">
-                <button type="button" class="icon-fab ${saved ? 'is-saved' : ''}" data-toggle-watchlist="${escapeHtml(rel.id)}" title="${saved ? 'Remove from Watchlist' : 'Add to Watchlist'}" aria-label="${saved ? 'Remove from Watchlist' : 'Add to Watchlist'}">
-                  ${bookmarkIcon(saved)}
-                </button>
-                <button type="button" class="icon-fab" data-share-release="${escapeHtml(rel.id)}" title="Share with Friends" aria-label="Share ${escapeHtml(rel.title)}">
-                  ${shareIcon()}
-                </button>
-              </div>
-            </div>
+  let html = '';
+  if (unwatched.length > 0) {
+    html += `<div class="poster-grid">${unwatched.map((r) => renderCardMarkup(r)).join('')}</div>`;
+  }
 
-            <div class="poster-bottom-overlay">
-              <span class="type-tag">${escapeHtml(typeLabel)}</span>
-              ${rating ? `<span class="rating-tag">${escapeHtml(ratingLabel)}</span>` : ''}
-            </div>
-          </div>
+  if (watched.length > 0) {
+    html += `
+      <div class="watched-section-divider" id="watched-bottom-section">
+        <h2 class="watched-section-title">
+          ${watchedIcon(true)}
+          <span>Already Watched (${watched.length})</span>
+        </h2>
+        <span class="watched-section-hint">Moved to bottom</span>
+      </div>
+      <div class="poster-grid">${watched.map((r) => renderCardMarkup(r)).join('')}</div>
+    `;
+  }
 
-          <div class="card-body">
-            <div class="card-ist-time">
-              <span>OTT: ${escapeHtml(rel.shortDate)} · ${escapeHtml(rel.releaseTimeIST)}</span>
-            </div>
-            ${
-              rel.movieReleaseLabel
-                ? `<div class="card-release-date">Released: <strong>${escapeHtml(rel.movieReleaseLabel)}</strong></div>`
-                : ''
-            }
-            <h2 class="card-title" data-open-detail="${escapeHtml(rel.id)}">${escapeHtml(rel.displayTitle)}</h2>
-            <div class="card-meta-row">
-              ${renderLanguagePills(rel)}
-            </div>
-            <div class="card-actions">
-              <button type="button" class="watch-btn" data-watch-release="${escapeHtml(rel.id)}" data-platform-id="${escapeHtml(primaryOffer?.platformId || '')}">
-                ${playIcon()}
-                <span>${state.directApp ? 'Open' : 'Watch on'} ${escapeHtml(primaryOffer?.shortLabel || 'OTT')}</span>
-              </button>
-              <button type="button" class="card-share-inline" data-share-release="${escapeHtml(rel.id)}" title="Share ${escapeHtml(rel.title)}" aria-label="Share ${escapeHtml(rel.title)}">
-                ${shareIcon()}
-              </button>
-            </div>
-          </div>
-        </article>
-      `;
-    })
-    .join('');
+  els.container.innerHTML = html;
+}
 
-  els.container.innerHTML = `<div class="poster-grid">${cards}</div>`;
+function renderTimelineRowMarkup(rel, byMovieDate, { mutedIfWatched = true } = {}) {
+  const wishlisted = account.has('wishlist', rel.id);
+  const liked = account.has('liked', rel.id);
+  const watched = account.has('watched', rel.id);
+  const primaryOffer = getPreferredOffer(rel);
+  const rating = rel.imdbScore ? `IMDb ${rel.imdbScore}` : (rel.tmdbScore ? `★ ${rel.tmdbScore}` : '');
+  const timeColText = byMovieDate ? `OTT ${rel.shortDate}` : rel.releaseTimeIST;
+
+  return `
+    <article class="timeline-item ${watched && mutedIfWatched ? 'is-watched-card' : ''}" data-id="${escapeHtml(rel.id)}">
+      <div class="timeline-time-col">${escapeHtml(timeColText)}</div>
+      <div class="timeline-thumb" data-open-detail="${escapeHtml(rel.id)}">
+        ${
+          rel.posterUrl
+            ? `<img src="${escapeHtml(rel.posterUrl)}" alt="${escapeHtml(rel.displayTitle)}" loading="lazy" />`
+            : ''
+        }
+      </div>
+      <div class="timeline-content">
+        <div class="timeline-top-badges">
+          ${renderOttBadges(rel.offers, 3)}
+          <span class="type-tag">${escapeHtml(rel.type === 'series' ? (rel.seasonLabel || 'Web Series') : 'Movie')}</span>
+          ${watched ? `<span class="watched-pill-badge">Watched</span>` : ''}
+          ${renderLanguagePills(rel)}
+          ${rel.movieReleaseLabel ? `<span class="lang-pill">Released ${escapeHtml(rel.movieReleaseLabel)}</span>` : ''}
+          ${rating ? `<span class="rating-tag">${escapeHtml(rating)}</span>` : ''}
+        </div>
+        <h3 class="timeline-title" data-open-detail="${escapeHtml(rel.id)}">${escapeHtml(rel.displayTitle)}</h3>
+        ${rel.synopsis ? `<p class="timeline-synopsis">${escapeHtml(rel.synopsis)}</p>` : ''}
+      </div>
+      <div class="timeline-actions">
+        <button type="button" class="watch-btn" data-watch-release="${escapeHtml(rel.id)}" data-platform-id="${escapeHtml(primaryOffer?.platformId || '')}">
+          ${playIcon()}
+          <span>${state.directApp ? 'Open' : 'Watch on'} ${escapeHtml(primaryOffer?.shortLabel || 'OTT')}</span>
+        </button>
+        <button type="button" class="icon-fab ${wishlisted ? 'is-saved' : ''}" data-toggle-bucket="wishlist" data-release-id="${escapeHtml(rel.id)}" title="Wishlist" aria-label="Toggle Wishlist">
+          ${bookmarkIcon(wishlisted)}
+        </button>
+        <button type="button" class="icon-fab ${liked ? 'is-liked' : ''}" data-toggle-bucket="liked" data-release-id="${escapeHtml(rel.id)}" title="Like" aria-label="Toggle Like">
+          ${heartIcon(liked)}
+        </button>
+        <button type="button" class="icon-fab ${watched ? 'is-watched' : ''}" data-toggle-bucket="watched" data-release-id="${escapeHtml(rel.id)}" title="Already Watched" aria-label="Toggle Already Watched">
+          ${watchedIcon(watched)}
+        </button>
+        <button type="button" class="icon-fab" data-share-release="${escapeHtml(rel.id)}" title="Share ${escapeHtml(rel.title)}" aria-label="Share ${escapeHtml(rel.title)}">
+          ${shareIcon()}
+        </button>
+      </div>
+    </article>
+  `;
 }
 
 function renderTimeline(items) {
   const byMovieDate = state.sort === 'release';
-  const groups = new Map();
+  const separateWatched = state.list !== 'watched';
+  const activeItems = separateWatched ? items.filter((r) => !account.has('watched', r.id)) : items;
+  const watchedItems = separateWatched ? items.filter((r) => account.has('watched', r.id)) : [];
 
-  for (const rel of items) {
+  const groups = new Map();
+  for (const rel of activeItems) {
     const key = byMovieDate
       ? (rel.movieReleaseDate || rel.releaseDateIST || 'Unknown')
       : (rel.releaseDateIST || 'Unknown');
@@ -622,77 +978,45 @@ function renderTimeline(items) {
       : (rel.dayLabel || rel.shortDate || key);
 
     if (!groups.has(key)) {
-      groups.set(key, {
-        date: key,
-        heading,
-        items: []
-      });
+      groups.set(key, { date: key, heading, items: [] });
     }
     groups.get(key).items.push(rel);
   }
 
-  const sections = [...groups.values()]
-    .map((group) => {
-      const rows = group.items
-        .map((rel) => {
-          const saved = Boolean(state.watchlist[rel.id]);
-          const primaryOffer = getPreferredOffer(rel);
-          const rating = rel.imdbScore ? `IMDb ${rel.imdbScore}` : (rel.tmdbScore ? `★ ${rel.tmdbScore}` : '');
-          const timeColText = byMovieDate
-            ? `OTT ${rel.shortDate}`
-            : rel.releaseTimeIST;
-
-          return `
-            <article class="timeline-item" data-id="${escapeHtml(rel.id)}">
-              <div class="timeline-time-col">${escapeHtml(timeColText)}</div>
-              <div class="timeline-thumb" data-open-detail="${escapeHtml(rel.id)}">
-                ${
-                  rel.posterUrl
-                    ? `<img src="${escapeHtml(rel.posterUrl)}" alt="${escapeHtml(rel.displayTitle)}" loading="lazy" />`
-                    : ''
-                }
-              </div>
-              <div class="timeline-content">
-                <div class="timeline-top-badges">
-                  ${renderOttBadges(rel.offers, 3)}
-                  <span class="type-tag">${escapeHtml(rel.type === 'series' ? (rel.seasonLabel || 'Web Series') : 'Movie')}</span>
-                  ${renderLanguagePills(rel)}
-                  ${rel.movieReleaseLabel ? `<span class="lang-pill">Released ${escapeHtml(rel.movieReleaseLabel)}</span>` : ''}
-                  ${rating ? `<span class="rating-tag">${escapeHtml(rating)}</span>` : ''}
-                </div>
-                <h3 class="timeline-title" data-open-detail="${escapeHtml(rel.id)}">${escapeHtml(rel.displayTitle)}</h3>
-                ${rel.synopsis ? `<p class="timeline-synopsis">${escapeHtml(rel.synopsis)}</p>` : ''}
-              </div>
-              <div class="timeline-actions">
-                <button type="button" class="watch-btn" data-watch-release="${escapeHtml(rel.id)}" data-platform-id="${escapeHtml(primaryOffer?.platformId || '')}">
-                  ${playIcon()}
-                  <span>${state.directApp ? 'Open' : 'Watch on'} ${escapeHtml(primaryOffer?.shortLabel || 'OTT')}</span>
-                </button>
-                <button type="button" class="icon-fab ${saved ? 'is-saved' : ''}" data-toggle-watchlist="${escapeHtml(rel.id)}" title="${saved ? 'Remove from Watchlist' : 'Save to Watchlist'}" aria-label="Watchlist toggle">
-                  ${bookmarkIcon(saved)}
-                </button>
-                <button type="button" class="icon-fab" data-share-release="${escapeHtml(rel.id)}" title="Share ${escapeHtml(rel.title)}" aria-label="Share ${escapeHtml(rel.title)}">
-                  ${shareIcon()}
-                </button>
-              </div>
-            </article>
-          `;
-        })
-        .join('');
-
-      return `
+  let sectionsHtml = [...groups.values()]
+    .map(
+      (group) => `
         <section class="timeline-day-group">
           <div class="timeline-day-header">
             <h2 class="timeline-day-title">${escapeHtml(group.heading)}</h2>
             <span class="timeline-day-count">${group.items.length} ${group.items.length === 1 ? 'drop' : 'drops'}</span>
           </div>
-          <div class="timeline-items">${rows}</div>
+          <div class="timeline-items">
+            ${group.items.map((r) => renderTimelineRowMarkup(r, byMovieDate, { mutedIfWatched: separateWatched })).join('')}
+          </div>
         </section>
-      `;
-    })
+      `
+    )
     .join('');
 
-  els.container.innerHTML = `<div class="timeline-list">${sections}</div>`;
+  if (watchedItems.length > 0) {
+    sectionsHtml += `
+      <section class="timeline-day-group" id="watched-bottom-section">
+        <div class="watched-section-divider" style="margin:8px 0 4px;">
+          <h2 class="watched-section-title">
+            ${watchedIcon(true)}
+            <span>Already Watched (${watchedItems.length})</span>
+          </h2>
+          <span class="watched-section-hint">Moved to bottom</span>
+        </div>
+        <div class="timeline-items">
+          ${watchedItems.map((r) => renderTimelineRowMarkup(r, byMovieDate)).join('')}
+        </div>
+      </section>
+    `;
+  }
+
+  els.container.innerHTML = `<div class="timeline-list">${sectionsHtml}</div>`;
 }
 
 function renderSkeletons() {
@@ -715,7 +1039,7 @@ function renderSkeletons() {
 
 function renderActiveBar(filteredCount) {
   const hasFilters =
-    state.watchlistOnly ||
+    state.list !== 'all' ||
     state.platforms.size > 0 ||
     state.lang !== 'all' ||
     state.type !== 'all' ||
@@ -738,7 +1062,7 @@ function renderAll() {
     return;
   }
 
-  if (state.error && !state.watchlistOnly) {
+  if (state.error && state.list === 'all') {
     els.activeBar.hidden = true;
     els.container.innerHTML = `
       <div class="state-panel">
@@ -756,22 +1080,31 @@ function renderAll() {
 
   if (filtered.length === 0) {
     const isEtvOnly = state.platforms.size === 1 && state.platforms.has('etv') && !state.tmdbKey;
+    const emptyTitles = {
+      wishlist: 'Your Wishlist is empty',
+      liked: 'No Liked titles yet',
+      watched: 'No Watched titles yet',
+      all: 'No matching OTT drops found'
+    };
+    const emptyDescs = {
+      wishlist: 'Tap Wishlist on any movie or web series card to save it here.',
+      liked: 'Tap Like on any movie or web series you enjoyed to track your favorites.',
+      watched: 'Tap Watched on titles you have already seen — they automatically move to the bottom of your feed.',
+      all: isEtvOnly
+        ? 'ETV Win is not yet indexed in JustWatch India\'s zero-key catalog. Add your optional free TMDB API key in Settings to enable live ETV Win discovery, or open ETV Win directly.'
+        : 'Only movies & series released in the last 2 years and launched on OTT are shown. Try expanding the OTT drop window to 30 days or resetting active filters.'
+    };
+
     els.container.innerHTML = `
       <div class="state-panel">
-        <h2>${state.watchlistOnly ? 'Your Watchlist is empty' : 'No matching OTT drops found'}</h2>
-        <p>${
-          isEtvOnly
-            ? 'ETV Win is not yet indexed in JustWatch India\'s zero-key catalog. Add your optional free TMDB API key in Settings to enable live ETV Win watch-provider discovery, or open ETV Win directly.'
-            : state.watchlistOnly
-              ? 'Tap the bookmark icon on any movie or web series card to save it to your Watchlist.'
-              : 'Only movies & series released in the last 2 years and launched on OTT are shown. Try expanding the OTT drop window to 30 days or resetting active filters.'
-        }</p>
+        <h2>${emptyTitles[state.list] || emptyTitles.all}</h2>
+        <p>${emptyDescs[state.list] || emptyDescs.all}</p>
         <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
           ${
-            isEtvOnly
+            isEtvOnly && state.list === 'all'
               ? `<button type="button" class="primary-btn" id="empty-open-settings">Add Free TMDB Key</button>
                  <a href="https://www.etvwin.com/" target="_blank" rel="noopener noreferrer" class="secondary-btn">Open ETV Win</a>`
-              : `<button type="button" class="primary-btn" id="empty-reset-btn">Reset Filters</button>`
+              : `<button type="button" class="primary-btn" id="empty-reset-btn">${state.list !== 'all' ? 'Back to Live Feed' : 'Reset Filters'}</button>`
           }
         </div>
       </div>
@@ -792,9 +1125,9 @@ function resetFilters() {
   state.platforms.clear();
   state.lang = 'all';
   state.type = 'all';
+  state.list = 'all';
   state.sort = 'ott';
   state.q = '';
-  state.watchlistOnly = false;
   applyControlsFromState();
   syncStateToURL();
   renderAll();
@@ -805,7 +1138,9 @@ function resetFilters() {
 // ============================================================================
 
 function renderDetailModal(rel) {
-  const saved = Boolean(state.watchlist[rel.id]);
+  const wishlisted = account.has('wishlist', rel.id);
+  const liked = account.has('liked', rel.id);
+  const watched = account.has('watched', rel.id);
   const runtime = rel.runtimeMinutes ? `${rel.runtimeMinutes} min` : null;
   const facts = [
     `OTT: ${rel.shortDate} · ${rel.releaseTimeIST}`,
@@ -865,13 +1200,21 @@ function renderDetailModal(rel) {
 
     <div class="modal-body">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-        <button type="button" class="${saved ? 'primary-btn' : 'secondary-btn'}" id="detail-watchlist-btn" style="height:38px;">
-          ${bookmarkIcon(saved)}
-          <span>${saved ? 'In Watchlist' : 'Add to Watchlist'}</span>
+        <button type="button" class="${wishlisted ? 'primary-btn' : 'secondary-btn'}" id="detail-wishlist-btn" style="height:38px;">
+          ${bookmarkIcon(wishlisted)}
+          <span>${wishlisted ? 'Wishlisted' : 'Wishlist'}</span>
+        </button>
+        <button type="button" class="secondary-btn" id="detail-like-btn" style="height:38px;${liked ? 'background:rgba(225,29,72,0.2);border-color:rgba(225,29,72,0.55);color:#fda4af;' : ''}">
+          ${heartIcon(liked)}
+          <span>${liked ? 'Liked' : 'Like'}</span>
+        </button>
+        <button type="button" class="secondary-btn" id="detail-watched-btn" style="height:38px;${watched ? 'background:rgba(46,168,110,0.2);border-color:rgba(46,168,110,0.55);color:#86efac;' : ''}">
+          ${watchedIcon(watched)}
+          <span>${watched ? 'Already Watched' : 'Mark Watched'}</span>
         </button>
         <button type="button" class="secondary-btn" id="detail-share-btn" style="height:38px;">
           ${shareIcon()}
-          <span>Share with Friends</span>
+          <span>Share</span>
         </button>
         ${
           rel.trailerUrl
@@ -916,7 +1259,9 @@ function renderDetailModal(rel) {
     </div>
   `;
 
-  document.getElementById('detail-watchlist-btn')?.addEventListener('click', () => toggleWatchlist(rel));
+  document.getElementById('detail-wishlist-btn')?.addEventListener('click', () => handleToggleBucket('wishlist', rel));
+  document.getElementById('detail-like-btn')?.addEventListener('click', () => handleToggleBucket('liked', rel));
+  document.getElementById('detail-watched-btn')?.addEventListener('click', () => handleToggleBucket('watched', rel));
   document.getElementById('detail-share-btn')?.addEventListener('click', () => shareCtrl.openForRelease(rel));
 
   for (const btn of els.detailContent.querySelectorAll('[data-detail-watch]')) {
@@ -1063,7 +1408,6 @@ async function triggerNativePwaInstall() {
 function setupPWA() {
   const env = getAppEnvironment();
 
-  // Hide "Get App" button when already running as an installed standalone PWA or native Capacitor app
   if (env.isStandalone) {
     els.pwaInstallBtn.hidden = true;
   }
@@ -1123,7 +1467,7 @@ function bindEvents() {
     els.searchInput.focus();
   });
 
-  // Direct App Launch Toggle
+  // Direct App Launch Toggle (ON by default)
   els.directAppToggle.addEventListener('change', () => {
     state.directApp = els.directAppToggle.checked;
     localStorage.setItem(STORAGE_KEYS.DIRECT_APP, state.directApp ? '1' : '0');
@@ -1137,13 +1481,16 @@ function bindEvents() {
     );
   });
 
-  // Watchlist toggle button
+  // Header Wishlist shortcut
   els.watchlistBtn.addEventListener('click', () => {
-    state.watchlistOnly = !state.watchlistOnly;
-    updateWatchlistBadge();
+    state.list = state.list === 'wishlist' ? 'all' : 'wishlist';
+    updateLibraryBadges();
     syncStateToURL();
     renderAll();
   });
+
+  // Header Sign In / Account button
+  els.accountBtn.addEventListener('click', () => openAccountModal('login'));
 
   // Share buttons
   els.headerShareBtn.addEventListener('click', () => shareCtrl.openForFeed(getFilteredReleases()));
@@ -1163,7 +1510,7 @@ function bindEvents() {
     els.tmdbToggleVisBtn.textContent = isPw ? 'Hide' : 'Show';
   });
 
-  // Platform rail delegation (multi-select toggle)
+  // Platform rail delegation
   els.platformRail.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-platform]');
     if (!btn) return;
@@ -1199,6 +1546,16 @@ function bindEvents() {
     renderAll();
   });
 
+  // Personal Library filter (Feed | Wishlist | Liked | Watched)
+  els.libraryFilter.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-list]');
+    if (!btn) return;
+    state.list = btn.dataset.list;
+    applyControlsFromState();
+    syncStateToURL();
+    renderAll();
+  });
+
   // Sort selector (OTT Launch IST vs Movie/Series Release Date)
   els.sortSelect.addEventListener('change', () => {
     state.sort = els.sortSelect.value === 'release' ? 'release' : 'ott';
@@ -1217,7 +1574,6 @@ function bindEvents() {
   for (const btn of [els.viewGridBtn, els.viewTimelineBtn]) {
     btn.addEventListener('click', () => {
       state.view = btn.dataset.view;
-      state.watchlistOnly = false;
       applyControlsFromState();
       syncStateToURL();
       renderAll();
@@ -1230,26 +1586,26 @@ function bindEvents() {
     if (!tab) return;
     const action = tab.dataset.tab;
     if (action === 'grid') {
-      state.watchlistOnly = false;
+      state.list = 'all';
       state.view = 'grid';
       applyControlsFromState();
       syncStateToURL();
       renderAll();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (action === 'timeline') {
-      state.watchlistOnly = false;
+      state.list = 'all';
       state.view = 'timeline';
       applyControlsFromState();
       syncStateToURL();
       renderAll();
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else if (action === 'watchlist') {
-      state.watchlistOnly = !state.watchlistOnly;
+    } else if (action === 'wishlist') {
+      state.list = state.list === 'wishlist' ? 'all' : 'wishlist';
       applyControlsFromState();
       syncStateToURL();
       renderAll();
-    } else if (action === 'share') {
-      shareCtrl.openForFeed(getFilteredReleases());
+    } else if (action === 'account') {
+      openAccountModal('login');
     } else if (action === 'app') {
       openInstallModal();
     }
@@ -1257,11 +1613,11 @@ function bindEvents() {
 
   // Card & Timeline Event Delegation
   els.container.addEventListener('click', (e) => {
-    const wlBtn = e.target.closest('[data-toggle-watchlist]');
-    if (wlBtn) {
+    const bucketBtn = e.target.closest('[data-toggle-bucket]');
+    if (bucketBtn) {
       e.stopPropagation();
-      const rel = findReleaseById(wlBtn.dataset.toggleWatchlist);
-      toggleWatchlist(rel);
+      const rel = findReleaseById(bucketBtn.dataset.releaseId);
+      handleToggleBucket(bucketBtn.dataset.toggleBucket, rel);
       return;
     }
 
@@ -1291,7 +1647,7 @@ function bindEvents() {
     }
   });
 
-  // Global modal close handlers (backdrop click, close buttons, Escape key)
+  // Global modal close handlers
   document.addEventListener('click', (e) => {
     const closeBtn = e.target.closest('[data-close-modal]');
     if (closeBtn) {
@@ -1300,6 +1656,7 @@ function bindEvents() {
       if (id === 'share-modal') shareCtrl.close();
       if (id === 'settings-modal') closeSettingsModal();
       if (id === 'install-modal') closeInstallModal();
+      if (id === 'account-modal') closeAccountModal();
     }
   });
 
@@ -1307,7 +1664,8 @@ function bindEvents() {
     els.detailModal,
     document.getElementById('share-modal'),
     els.settingsModal,
-    els.installModal
+    els.installModal,
+    els.accountModal
   ]) {
     backdrop?.addEventListener('click', (e) => {
       if (e.target !== backdrop) return;
@@ -1315,18 +1673,19 @@ function bindEvents() {
       if (backdrop.id === 'share-modal') shareCtrl.close();
       if (backdrop.id === 'settings-modal') closeSettingsModal();
       if (backdrop.id === 'install-modal') closeInstallModal();
+      if (backdrop.id === 'account-modal') closeAccountModal();
     });
   }
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (!els.installModal.hidden) closeInstallModal();
+    if (!els.accountModal.hidden) closeAccountModal();
+    else if (!els.installModal.hidden) closeInstallModal();
     else if (!document.getElementById('share-modal').hidden) shareCtrl.close();
     else if (!els.settingsModal.hidden) closeSettingsModal();
     else if (!els.detailModal.hidden) closeDetailModal();
   });
 
-  // Keep state synced on browser back/forward
   window.addEventListener('popstate', () => {
     readStateFromURL();
     applyControlsFromState();
@@ -1344,4 +1703,5 @@ bindEvents();
 setupPWA();
 updateLiveISTClock();
 setInterval(updateLiveISTClock, 30000);
+account.hydrateFromServer();
 fetchLiveReleases({ silent: false });

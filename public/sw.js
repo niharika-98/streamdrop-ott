@@ -1,9 +1,10 @@
-const CACHE_NAME = 'streamdrop-shell-v3';
+const CACHE_NAME = 'streamdrop-shell-v4';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/css/styles.css',
   '/js/app-bridge.js',
+  '/js/account.js',
   '/js/platforms.js',
   '/js/share.js',
   '/js/app.js',
