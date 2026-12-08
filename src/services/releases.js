@@ -1,10 +1,16 @@
 import { PLATFORMS } from '../config/platforms.js';
-import { buildISTDropMeta, formatISTNow, getISTDateString } from '../utils/ist.js';
+import { buildISTDropMeta, formatISTNow, getISTDateString, nowInIST } from '../utils/ist.js';
 import { fetchJustWatchDailyReleases } from './justwatch.js';
 import { enrichWithTmdb } from './tmdb.js';
 
 const TARGET_LANGUAGES = ['te', 'en', 'hi'];
 const ENGLISH_COUNTRIES = new Set(['US', 'GB', 'UK', 'AU', 'CA', 'NZ', 'IE']);
+
+const SOUTH_INDIAN_SCRIPTS = [
+  /[\u0B80-\u0BFF]/, // Tamil
+  /[\u0D00-\u0D7F]/, // Malayalam
+  /[\u0C80-\u0CFF]/  // Kannada
+];
 
 const NON_TARGET_SCRIPTS = [
   /[\u0B80-\u0BFF]/, // Tamil
@@ -29,14 +35,83 @@ export const LANGUAGE_META = {
   hi: { code: 'hi', name: 'Hindi', short: 'HI' }
 };
 
+function getTwoYearCutoffIST() {
+  const istNow = nowInIST();
+  const cutoff = new Date(Date.UTC(
+    istNow.getUTCFullYear() - 2,
+    istNow.getUTCMonth(),
+    istNow.getUTCDate()
+  ));
+  return cutoff.toISOString().slice(0, 10);
+}
+
+function formatReleaseDateLabel(dateStr, releaseYear) {
+  if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${months[m - 1]} ${d}, ${y}`;
+  }
+  return releaseYear ? String(releaseYear) : null;
+}
+
+/**
+ * Strictly enforces that the movie or web series season was released
+ * within the last 2 years AND has an active India OTT launch offer.
+ */
+function evaluateReleaseRecency(item, cutoffDateIST, todayIST) {
+  if (!item.offers || item.offers.length === 0) return null;
+
+  const exactDate =
+    item.originalReleaseDate && /^\d{4}-\d{2}-\d{2}$/.test(item.originalReleaseDate)
+      ? item.originalReleaseDate
+      : null;
+
+  const year = Number(item.releaseYear) || (exactDate ? Number(exactDate.slice(0, 4)) : null);
+
+  if (exactDate) {
+    if (exactDate < cutoffDateIST) return null;
+    // Allow slight pre-release timezone variance (+1 day) while excluding far-future unreleased titles
+    const maxAllowed = new Date(Date.parse(`${todayIST}T00:00:00Z`) + 2 * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    if (exactDate > maxAllowed) return null;
+
+    return {
+      movieReleaseDate: exactDate,
+      movieReleaseLabel: formatReleaseDateLabel(exactDate, year),
+      movieReleaseTimestampMs: Date.parse(`${exactDate}T00:00:00+05:30`)
+    };
+  }
+
+  // Fallback when JustWatch only supplies releaseYear without month/day
+  if (year) {
+    const cutoffYear = Number(cutoffDateIST.slice(0, 4));
+    const todayYear = Number(todayIST.slice(0, 4));
+    if (year < cutoffYear || year > todayYear) return null;
+    // Approximate mid-year for exact cutoff check when exact date is absent
+    const approxDate = year === todayYear ? item.dropDateIST || todayIST : `${year}-07-01`;
+    if (approxDate < cutoffDateIST) return null;
+
+    return {
+      movieReleaseDate: approxDate,
+      movieReleaseLabel: String(year),
+      movieReleaseTimestampMs: Date.parse(`${approxDate}T00:00:00+05:30`)
+    };
+  }
+
+  // No release date/year at all — exclude to guarantee strict 2-year accuracy
+  return null;
+}
+
 /**
  * Classifies each drop into Telugu (te), English (en), and/or Hindi (hi)
  * using Unicode script, JustWatch audio tracks, TMDB original_language,
- * platform affinity, and production countries.
+ * Netflix India pan-India audio awareness, platform affinity, and production countries.
  */
 function classifyLanguages(item) {
   const matched = new Set();
   let primary = null;
+  let panIndiaNetflixAudio = false;
 
   const titleText = `${item.title || ''} ${item.originalTitle || ''}`;
   const audio = item.audioLanguages || [];
@@ -77,7 +152,28 @@ function classifyLanguages(item) {
     if (!primary) primary = 'hi';
   }
 
-  // 5. Platform & production country heuristics when audioLanguages is empty (common on Netflix)
+  // 5. Netflix India Pan-India handling:
+  // JustWatch returns empty audioLanguages[] for ALL Netflix titles.
+  // Recent Indian theatrical drops on Netflix India (including Tamil/Malayalam/Kannada originals like "Scene")
+  // launch with pan-India Telugu & Hindi audio dubs, so keep them visible instead of dropping them.
+  const isNetflixWithoutAudio = platforms.includes('nfx') && audio.length === 0;
+  const isSouthIndianScript = SOUTH_INDIAN_SCRIPTS.some((re) => re.test(item.originalTitle || ''));
+
+  if (matched.size === 0 && isNetflixWithoutAudio && countries.includes('IN')) {
+    if (isSouthIndianScript) {
+      matched.add('te');
+      matched.add('hi');
+      primary = 'te';
+      panIndiaNetflixAudio = true;
+    } else if (!NON_TARGET_TITLE_CUES.test(titleText)) {
+      matched.add('hi');
+      matched.add('te');
+      primary = 'hi';
+      panIndiaNetflixAudio = true;
+    }
+  }
+
+  // 6. Platform & production country heuristics when audioLanguages is empty
   const hasForeignNonTargetScript = NON_TARGET_SCRIPTS.some((re) => re.test(item.originalTitle || ''));
   const hasNonTargetRegionalCue = NON_TARGET_TITLE_CUES.test(titleText);
 
@@ -92,15 +188,16 @@ function classifyLanguages(item) {
         matched.add('en');
         primary = 'en';
       } else if (countries.includes('IN')) {
-        // Indian production without explicit regional audio marker
         if (platforms.includes('snx')) {
-          // Sun NXT carries Telugu/Tamil/Malayalam/Kannada; only include if Telugu cue or audio
           return null;
         }
         matched.add('hi');
         primary = 'hi';
-      } else if (countries.length === 0 && audio.length === 0 && /^[A-Za-z0-9\s:'"!?&.,\-–—()]+$/.test(item.originalTitle || '')) {
-        // Pure Latin title with no country/audio metadata on Netflix/Prime/JioHotstar/Apple TV+
+      } else if (
+        countries.length === 0 &&
+        audio.length === 0 &&
+        /^[A-Za-z0-9\s:'"!?&.,\-–—()]+$/.test(item.originalTitle || '')
+      ) {
         matched.add('en');
         primary = 'en';
       }
@@ -134,16 +231,22 @@ function classifyLanguages(item) {
   return {
     primaryLanguage: primary,
     languages: orderedLanguages,
-    languageNames: orderedLanguages.map((l) => LANGUAGE_META[l].name)
+    languageNames: orderedLanguages.map((l) => LANGUAGE_META[l].name),
+    panIndiaAudio: panIndiaNetflixAudio || (matched.has('te') && matched.has('hi'))
   };
 }
 
 /**
- * Orchestrates live India OTT release fetching, language classification,
- * IST release date/time stamping, and newest-first IST sorting.
+ * Orchestrates live India OTT release fetching, strict 2-year movie/series release
+ * filtering, Telugu/English/Hindi classification, IST drop stamping, and dual sorting
+ * (by newest OTT launch IST or newest movie/series release date).
  */
-export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '' } = {}) {
+export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '', sort = 'ott' } = {}) {
   const clampedDays = Math.max(1, Math.min(30, Number(days) || 14));
+  const sortMode = sort === 'release' ? 'release' : 'ott';
+  const todayIST = getISTDateString();
+  const twoYearCutoffDate = getTwoYearCutoffIST();
+
   const rawItems = await fetchJustWatchDailyReleases({ days: clampedDays });
 
   const effectiveTmdbKey = (tmdbApiKey || process.env.TMDB_API_KEY || '').trim();
@@ -154,7 +257,16 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '' } = {}) 
   );
 
   const releases = [];
+  let filteredOlderCount = 0;
+
   for (const item of combinedItems) {
+    // Enforce strict 2-year release window + active India OTT launch
+    const recency = evaluateReleaseRecency(item, twoYearCutoffDate, todayIST);
+    if (!recency) {
+      filteredOlderCount++;
+      continue;
+    }
+
     const langInfo = classifyLanguages(item);
     if (!langInfo) continue;
 
@@ -173,15 +285,28 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '' } = {}) 
     const { _orderIndex, dropDateIST, tmdbOriginalLanguage, ...cleanItem } = item;
     releases.push({
       ...cleanItem,
+      ...recency,
       ...langInfo,
       ...istMeta
     });
   }
 
-  // Strictly newest release date & time (IST) first, then rating/popularity within same minute
+  // Sort strictly by either newest OTT launch (IST) or newest Movie/Series release date
   releases.sort((a, b) => {
-    if (b.releaseTimestampMs !== a.releaseTimestampMs) {
-      return b.releaseTimestampMs - a.releaseTimestampMs;
+    if (sortMode === 'release') {
+      if (b.movieReleaseTimestampMs !== a.movieReleaseTimestampMs) {
+        return b.movieReleaseTimestampMs - a.movieReleaseTimestampMs;
+      }
+      if (b.releaseTimestampMs !== a.releaseTimestampMs) {
+        return b.releaseTimestampMs - a.releaseTimestampMs;
+      }
+    } else {
+      if (b.releaseTimestampMs !== a.releaseTimestampMs) {
+        return b.releaseTimestampMs - a.releaseTimestampMs;
+      }
+      if (b.movieReleaseTimestampMs !== a.movieReleaseTimestampMs) {
+        return b.movieReleaseTimestampMs - a.movieReleaseTimestampMs;
+      }
     }
     const scoreA = (a.imdbScore || a.tmdbScore || 0) * 10 + Math.min(a.popularity || 0, 50);
     const scoreB = (b.imdbScore || b.tmdbScore || 0) * 10 + Math.min(b.popularity || 0, 50);
@@ -189,7 +314,6 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '' } = {}) 
   });
 
   // Compute summary stats
-  const todayIST = getISTDateString();
   const platformCounts = Object.fromEntries(PLATFORMS.map((p) => [p.id, 0]));
   const languageCounts = { te: 0, en: 0, hi: 0 };
   const typeCounts = { movie: 0, series: 0 };
@@ -212,7 +336,10 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '' } = {}) 
     }
   }
 
-  const latestDropDateIST = releases[0]?.releaseDateIST || todayIST;
+  const latestDropDateIST = releases.reduce(
+    (max, r) => (r.releaseDateIST > max ? r.releaseDateIST : max),
+    ''
+  ) || todayIST;
   const latestDropCount = releases.filter((r) => r.releaseDateIST === latestDropDateIST).length;
 
   return {
@@ -220,6 +347,9 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '' } = {}) 
     country: 'IN',
     timezone: 'Asia/Kolkata (IST, UTC+05:30)',
     windowDays: clampedDays,
+    sort: sortMode,
+    twoYearCutoffDate,
+    filteredOlderCount,
     source: tmdbActive ? 'JustWatch GraphQL (Live) + TMDB' : 'JustWatch GraphQL (Live · Zero-Key)',
     tmdbActive,
     tmdbAddedCount,

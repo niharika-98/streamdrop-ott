@@ -6,6 +6,12 @@ import {
   triggerNativeAppUri
 } from './platforms.js';
 import { createShareController } from './share.js';
+import {
+  apiUrl,
+  getAppEnvironment,
+  getSavedApiBase,
+  setSavedApiBase
+} from './app-bridge.js';
 
 const STORAGE_KEYS = {
   WATCHLIST: 'streamdrop_watchlist_v1',
@@ -23,6 +29,7 @@ const state = {
   lang: 'all', // 'all' | 'te' | 'en' | 'hi'
   platforms: new Set(), // empty = all platforms
   type: 'all', // 'all' | 'movie' | 'series'
+  sort: 'ott', // 'ott' | 'release'
   days: 14,
   q: '',
   watchlistOnly: false,
@@ -48,6 +55,7 @@ const els = {
   pwaInstallBtn: document.getElementById('pwa-install-btn'),
 
   istClock: document.getElementById('ist-clock'),
+  twoYearChip: document.getElementById('two-year-chip'),
   feedSourceLabel: document.getElementById('feed-source-label'),
   feedStatsChip: document.getElementById('feed-stats-chip'),
   statTotal: document.getElementById('stat-total'),
@@ -57,6 +65,7 @@ const els = {
   platformRail: document.getElementById('platform-rail'),
   langFilter: document.getElementById('lang-filter'),
   typeFilter: document.getElementById('type-filter'),
+  sortSelect: document.getElementById('sort-select'),
   windowSelect: document.getElementById('window-select'),
   viewGridBtn: document.getElementById('view-grid-btn'),
   viewTimelineBtn: document.getElementById('view-timeline-btn'),
@@ -70,11 +79,19 @@ const els = {
   detailModal: document.getElementById('detail-modal'),
   detailContent: document.getElementById('detail-content'),
   settingsModal: document.getElementById('settings-modal'),
+  installModal: document.getElementById('install-modal'),
+  installNativeCtaWrap: document.getElementById('install-native-cta-wrap'),
+  installTriggerBtn: document.getElementById('install-trigger-btn'),
+
   tmdbKeyInput: document.getElementById('tmdb-key-input'),
+  apiBaseInput: document.getElementById('api-base-input'),
   tmdbStatusBox: document.getElementById('tmdb-status-box'),
   tmdbSaveBtn: document.getElementById('tmdb-save-btn'),
   tmdbClearBtn: document.getElementById('tmdb-clear-btn'),
   tmdbToggleVisBtn: document.getElementById('tmdb-toggle-vis-btn'),
+
+  mobileTabBar: document.getElementById('mobile-tab-bar'),
+  mobileWatchlistBadge: document.getElementById('mobile-watchlist-badge'),
   toastRegion: document.getElementById('toast-region')
 };
 
@@ -123,6 +140,24 @@ function updateWatchlistBadge() {
   els.watchlistCount.textContent = String(count);
   els.watchlistBtn.classList.toggle('is-active', state.watchlistOnly);
   els.watchlistBtn.setAttribute('aria-pressed', String(state.watchlistOnly));
+
+  if (els.mobileWatchlistBadge) {
+    els.mobileWatchlistBadge.textContent = String(count);
+    els.mobileWatchlistBadge.hidden = count === 0;
+  }
+  updateMobileTabHighlight();
+}
+
+function updateMobileTabHighlight() {
+  if (!els.mobileTabBar) return;
+  for (const tab of els.mobileTabBar.querySelectorAll('.mobile-tab')) {
+    const name = tab.dataset.tab;
+    const isActive =
+      (name === 'watchlist' && state.watchlistOnly) ||
+      (name === 'grid' && !state.watchlistOnly && state.view === 'grid') ||
+      (name === 'timeline' && !state.watchlistOnly && state.view === 'timeline');
+    tab.classList.toggle('is-active', isActive);
+  }
 }
 
 function toggleWatchlist(release) {
@@ -166,6 +201,9 @@ function readStateFromURL() {
   const type = params.get('type');
   state.type = ['movie', 'series'].includes(type) ? type : 'all';
 
+  const sort = params.get('sort');
+  state.sort = sort === 'release' ? 'release' : 'ott';
+
   const days = parseInt(params.get('days'), 10);
   state.days = [7, 14, 30].includes(days) ? days : 14;
 
@@ -188,6 +226,7 @@ function syncStateToURL() {
   if (state.lang !== 'all') params.set('lang', state.lang);
   if (state.platforms.size > 0) params.set('platform', [...state.platforms].join(','));
   if (state.type !== 'all') params.set('type', state.type);
+  if (state.sort !== 'ott') params.set('sort', state.sort);
   if (state.days !== 14) params.set('days', String(state.days));
   if (state.q) params.set('q', state.q);
   if (state.watchlistOnly) params.set('watchlist', '1');
@@ -206,6 +245,7 @@ function applyControlsFromState() {
   els.directAppToggle.checked = state.directApp;
   els.directAppLabel.classList.toggle('is-active', state.directApp);
 
+  els.sortSelect.value = state.sort;
   els.windowSelect.value = String(state.days);
 
   for (const btn of els.langFilter.querySelectorAll('[data-lang]')) {
@@ -236,6 +276,7 @@ function getCurrentFilterSummary() {
   else parts.push('Telugu · English · Hindi');
   if (state.type === 'movie') parts.push('Movies');
   if (state.type === 'series') parts.push('Web Series');
+  if (state.sort === 'release') parts.push('By Movie Release Date');
   if (state.q) parts.push(`"${state.q}"`);
   return parts.join(' · ');
 }
@@ -276,7 +317,8 @@ async function fetchLiveReleases({ silent = false } = {}) {
     }
 
     // Cache-busting timestamp + cache: 'no-store' guarantees fresh live drops on every open
-    const res = await fetch(`/api/releases?days=${state.days}&_t=${Date.now()}`, {
+    const endpoint = apiUrl(`/api/releases?days=${state.days}&sort=${state.sort}&_t=${Date.now()}`);
+    const res = await fetch(endpoint, {
       method: 'GET',
       cache: 'no-store',
       headers
@@ -303,6 +345,10 @@ async function fetchLiveReleases({ silent = false } = {}) {
     if (wlUpdated) saveWatchlist();
 
     els.feedSourceLabel.textContent = `${data.source} · Synced ${data.fetchedAt?.timeLabel || 'now'}`;
+    if (data.twoYearCutoffDate && els.twoYearChip) {
+      els.twoYearChip.innerHTML = `<strong>Released ≥ ${escapeHtml(data.twoYearCutoffDate.slice(0, 7))}</strong>`;
+      els.twoYearChip.title = `Only movies & series released in the last 2 years (since ${data.twoYearCutoffDate}) and launched on OTT are shown. ${data.filteredOlderCount || 0} older catalog titles hidden.`;
+    }
     els.statTotal.textContent = String(data.totalCount || 0);
     if (data.todayCount > 0) {
       els.statLatest.textContent = String(data.todayCount);
@@ -314,7 +360,7 @@ async function fetchLiveReleases({ silent = false } = {}) {
     els.feedStatsChip.hidden = false;
 
     if (silent) {
-      showToast(`Live feed refreshed · ${data.totalCount} India OTT drops`);
+      showToast(`Live feed refreshed · ${data.totalCount} recent OTT drops`);
     }
   } catch (err) {
     state.error = err.message || 'Unable to load live India OTT drops.';
@@ -339,21 +385,40 @@ function findReleaseById(id) {
 }
 
 // ============================================================================
-// Filtering & Rendering
+// Filtering, Sorting & Rendering
 // ============================================================================
+
+function sortReleasesList(list) {
+  const copy = [...list];
+  copy.sort((a, b) => {
+    if (state.sort === 'release') {
+      const relDiff = (b.movieReleaseTimestampMs || 0) - (a.movieReleaseTimestampMs || 0);
+      if (relDiff !== 0) return relDiff;
+      const ottDiff = (b.releaseTimestampMs || 0) - (a.releaseTimestampMs || 0);
+      if (ottDiff !== 0) return ottDiff;
+    } else {
+      const ottDiff = (b.releaseTimestampMs || 0) - (a.releaseTimestampMs || 0);
+      if (ottDiff !== 0) return ottDiff;
+      const relDiff = (b.movieReleaseTimestampMs || 0) - (a.movieReleaseTimestampMs || 0);
+      if (relDiff !== 0) return relDiff;
+    }
+    const scoreA = (a.imdbScore || a.tmdbScore || 0) * 10 + Math.min(a.popularity || 0, 50);
+    const scoreB = (b.imdbScore || b.tmdbScore || 0) * 10 + Math.min(b.popularity || 0, 50);
+    return scoreB - scoreA;
+  });
+  return copy;
+}
 
 function getBaseDataset() {
   if (!state.watchlistOnly) return state.releases;
-  return Object.values(state.watchlist).sort(
-    (a, b) => (b.releaseTimestampMs || 0) - (a.releaseTimestampMs || 0)
-  );
+  return Object.values(state.watchlist);
 }
 
 function getFilteredReleases() {
   const base = getBaseDataset();
   const qLower = state.q.toLowerCase();
 
-  return base.filter((rel) => {
+  const filtered = base.filter((rel) => {
     if (state.platforms.size > 0) {
       const hasPlat = (rel.offers || []).some((o) => state.platforms.has(o.platformId));
       if (!hasPlat) return false;
@@ -379,6 +444,8 @@ function getFilteredReleases() {
     }
     return true;
   });
+
+  return sortReleasesList(filtered);
 }
 
 function renderPlatformRail() {
@@ -513,12 +580,16 @@ function renderPosterGrid(items) {
 
           <div class="card-body">
             <div class="card-ist-time">
-              <span>${escapeHtml(rel.shortDate)} · ${escapeHtml(rel.releaseTimeIST)}</span>
+              <span>OTT: ${escapeHtml(rel.shortDate)} · ${escapeHtml(rel.releaseTimeIST)}</span>
             </div>
+            ${
+              rel.movieReleaseLabel
+                ? `<div class="card-release-date">Released: <strong>${escapeHtml(rel.movieReleaseLabel)}</strong></div>`
+                : ''
+            }
             <h2 class="card-title" data-open-detail="${escapeHtml(rel.id)}">${escapeHtml(rel.displayTitle)}</h2>
             <div class="card-meta-row">
               ${renderLanguagePills(rel)}
-              ${rel.releaseYear ? `<span class="lang-pill">${escapeHtml(String(rel.releaseYear))}</span>` : ''}
             </div>
             <div class="card-actions">
               <button type="button" class="watch-btn" data-watch-release="${escapeHtml(rel.id)}" data-platform-id="${escapeHtml(primaryOffer?.platformId || '')}">
@@ -539,13 +610,21 @@ function renderPosterGrid(items) {
 }
 
 function renderTimeline(items) {
+  const byMovieDate = state.sort === 'release';
   const groups = new Map();
+
   for (const rel of items) {
-    const key = rel.releaseDateIST || 'Unknown';
+    const key = byMovieDate
+      ? (rel.movieReleaseDate || rel.releaseDateIST || 'Unknown')
+      : (rel.releaseDateIST || 'Unknown');
+    const heading = byMovieDate
+      ? `Released · ${rel.movieReleaseLabel || key}`
+      : (rel.dayLabel || rel.shortDate || key);
+
     if (!groups.has(key)) {
       groups.set(key, {
         date: key,
-        heading: rel.dayLabel || rel.shortDate || key,
+        heading,
         items: []
       });
     }
@@ -559,10 +638,13 @@ function renderTimeline(items) {
           const saved = Boolean(state.watchlist[rel.id]);
           const primaryOffer = getPreferredOffer(rel);
           const rating = rel.imdbScore ? `IMDb ${rel.imdbScore}` : (rel.tmdbScore ? `★ ${rel.tmdbScore}` : '');
+          const timeColText = byMovieDate
+            ? `OTT ${rel.shortDate}`
+            : rel.releaseTimeIST;
 
           return `
             <article class="timeline-item" data-id="${escapeHtml(rel.id)}">
-              <div class="timeline-time-col">${escapeHtml(rel.releaseTimeIST)}</div>
+              <div class="timeline-time-col">${escapeHtml(timeColText)}</div>
               <div class="timeline-thumb" data-open-detail="${escapeHtml(rel.id)}">
                 ${
                   rel.posterUrl
@@ -575,6 +657,7 @@ function renderTimeline(items) {
                   ${renderOttBadges(rel.offers, 3)}
                   <span class="type-tag">${escapeHtml(rel.type === 'series' ? (rel.seasonLabel || 'Web Series') : 'Movie')}</span>
                   ${renderLanguagePills(rel)}
+                  ${rel.movieReleaseLabel ? `<span class="lang-pill">Released ${escapeHtml(rel.movieReleaseLabel)}</span>` : ''}
                   ${rating ? `<span class="rating-tag">${escapeHtml(rating)}</span>` : ''}
                 </div>
                 <h3 class="timeline-title" data-open-detail="${escapeHtml(rel.id)}">${escapeHtml(rel.displayTitle)}</h3>
@@ -636,6 +719,7 @@ function renderActiveBar(filteredCount) {
     state.platforms.size > 0 ||
     state.lang !== 'all' ||
     state.type !== 'all' ||
+    state.sort !== 'ott' ||
     Boolean(state.q);
 
   els.activeBar.hidden = !hasFilters;
@@ -646,6 +730,7 @@ function renderActiveBar(filteredCount) {
 
 function renderAll() {
   renderPlatformRail();
+  updateMobileTabHighlight();
 
   if (state.loading) {
     els.activeBar.hidden = true;
@@ -679,7 +764,7 @@ function renderAll() {
             ? 'ETV Win is not yet indexed in JustWatch India\'s zero-key catalog. Add your optional free TMDB API key in Settings to enable live ETV Win watch-provider discovery, or open ETV Win directly.'
             : state.watchlistOnly
               ? 'Tap the bookmark icon on any movie or web series card to save it to your Watchlist.'
-              : 'Try expanding the date window to 30 days, switching languages, or clearing active filters.'
+              : 'Only movies & series released in the last 2 years and launched on OTT are shown. Try expanding the OTT drop window to 30 days or resetting active filters.'
         }</p>
         <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
           ${
@@ -707,6 +792,7 @@ function resetFilters() {
   state.platforms.clear();
   state.lang = 'all';
   state.type = 'all';
+  state.sort = 'ott';
   state.q = '';
   state.watchlistOnly = false;
   applyControlsFromState();
@@ -722,9 +808,9 @@ function renderDetailModal(rel) {
   const saved = Boolean(state.watchlist[rel.id]);
   const runtime = rel.runtimeMinutes ? `${rel.runtimeMinutes} min` : null;
   const facts = [
-    `${rel.shortDate} · ${rel.releaseTimeIST}`,
+    `OTT: ${rel.shortDate} · ${rel.releaseTimeIST}`,
+    rel.movieReleaseLabel ? `Released: ${rel.movieReleaseLabel}` : null,
     rel.type === 'series' ? (rel.seasonLabel || 'Web Series') : 'Movie',
-    rel.releaseYear,
     runtime,
     rel.ageCertification,
     rel.imdbScore ? `IMDb ${rel.imdbScore}` : null,
@@ -804,8 +890,13 @@ function renderDetailModal(rel) {
       <div class="detail-meta-grid">
         <div class="detail-meta-box">
           <div class="detail-meta-label">Languages</div>
-          <div class="detail-meta-value">${escapeHtml((rel.languageNames || []).join(', ') || 'English')}</div>
+          <div class="detail-meta-value">${escapeHtml((rel.languageNames || []).join(', ') || 'English')}${rel.panIndiaAudio ? ' (Pan-India)' : ''}</div>
         </div>
+        ${
+          rel.movieReleaseLabel
+            ? `<div class="detail-meta-box"><div class="detail-meta-label">Original Release</div><div class="detail-meta-value">${escapeHtml(rel.movieReleaseLabel)}</div></div>`
+            : ''
+        }
         ${
           rel.genres?.length
             ? `<div class="detail-meta-box"><div class="detail-meta-label">Genres</div><div class="detail-meta-value">${escapeHtml(rel.genres.join(', '))}</div></div>`
@@ -858,13 +949,16 @@ function closeDetailModal() {
 }
 
 // ============================================================================
-// Optional TMDB API Key Settings Modal
+// Optional TMDB API Key & Native App API Base Settings Modal
 // ============================================================================
 
 function updateTmdbIndicators() {
   const hasKey = Boolean(state.tmdbKey);
   els.tmdbActiveDot.hidden = !hasKey;
   els.tmdbKeyInput.value = state.tmdbKey;
+  if (els.apiBaseInput) {
+    els.apiBaseInput.value = getSavedApiBase();
+  }
   els.tmdbStatusBox.className = `settings-status ${hasKey ? 'is-ok' : ''}`;
   els.tmdbStatusBox.textContent = hasKey
     ? 'TMDB API key saved locally — live JustWatch feed + TMDB enrichment & ETV Win discovery enabled.'
@@ -882,7 +976,16 @@ function closeSettingsModal() {
 
 async function handleSaveTmdbKey() {
   const key = els.tmdbKeyInput.value.trim();
+  const prevApiBase = getSavedApiBase();
+  const nextApiBase = setSavedApiBase(els.apiBaseInput?.value || '');
+
   if (!key) {
+    if (nextApiBase !== prevApiBase) {
+      showToast(nextApiBase ? `App API server set to ${nextApiBase}` : 'App API server reset to same-origin');
+      closeSettingsModal();
+      fetchLiveReleases({ silent: false });
+      return;
+    }
     handleClearTmdbKey();
     return;
   }
@@ -891,7 +994,7 @@ async function handleSaveTmdbKey() {
   els.tmdbSaveBtn.textContent = 'Verifying…';
 
   try {
-    const res = await fetch('/api/tmdb/verify', {
+    const res = await fetch(apiUrl('/api/tmdb/verify'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       cache: 'no-store',
@@ -906,7 +1009,7 @@ async function handleSaveTmdbKey() {
     state.tmdbKey = key;
     localStorage.setItem(STORAGE_KEYS.TMDB_KEY, key);
     updateTmdbIndicators();
-    showToast('TMDB key verified! Refreshing live feed…');
+    showToast('Settings saved! Refreshing live feed…');
     closeSettingsModal();
     fetchLiveReleases({ silent: false });
   } catch (err) {
@@ -927,7 +1030,75 @@ function handleClearTmdbKey() {
 }
 
 // ============================================================================
-// Event Delegation & PWA Setup
+// Install App Modal & PWA + Capacitor Setup
+// ============================================================================
+
+let deferredInstallPrompt = null;
+
+function openInstallModal() {
+  els.installNativeCtaWrap.hidden = !deferredInstallPrompt;
+  els.installModal.hidden = false;
+}
+
+function closeInstallModal() {
+  els.installModal.hidden = true;
+}
+
+async function triggerNativePwaInstall() {
+  if (!deferredInstallPrompt) {
+    openInstallModal();
+    return;
+  }
+  deferredInstallPrompt.prompt();
+  const choice = await deferredInstallPrompt.userChoice;
+  if (choice?.outcome === 'accepted') {
+    showToast('StreamDrop App installed!');
+    els.pwaInstallBtn.hidden = true;
+    closeInstallModal();
+  }
+  deferredInstallPrompt = null;
+  els.installNativeCtaWrap.hidden = true;
+}
+
+function setupPWA() {
+  const env = getAppEnvironment();
+
+  // Hide "Get App" button when already running as an installed standalone PWA or native Capacitor app
+  if (env.isStandalone) {
+    els.pwaInstallBtn.hidden = true;
+  }
+
+  if ('serviceWorker' in navigator && !env.isCapacitor) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    els.pwaInstallBtn.hidden = false;
+    els.installNativeCtaWrap.hidden = false;
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    els.pwaInstallBtn.hidden = true;
+    closeInstallModal();
+    showToast('StreamDrop App installed on your device!');
+  });
+
+  els.pwaInstallBtn.addEventListener('click', () => {
+    if (deferredInstallPrompt) {
+      triggerNativePwaInstall();
+    } else {
+      openInstallModal();
+    }
+  });
+
+  els.installTriggerBtn.addEventListener('click', triggerNativePwaInstall);
+}
+
+// ============================================================================
+// Event Delegation
 // ============================================================================
 
 function bindEvents() {
@@ -1028,6 +1199,13 @@ function bindEvents() {
     renderAll();
   });
 
+  // Sort selector (OTT Launch IST vs Movie/Series Release Date)
+  els.sortSelect.addEventListener('change', () => {
+    state.sort = els.sortSelect.value === 'release' ? 'release' : 'ott';
+    syncStateToURL();
+    renderAll();
+  });
+
   // Date Window change triggers live refetch
   els.windowSelect.addEventListener('change', () => {
     state.days = Number(els.windowSelect.value) || 14;
@@ -1039,11 +1217,43 @@ function bindEvents() {
   for (const btn of [els.viewGridBtn, els.viewTimelineBtn]) {
     btn.addEventListener('click', () => {
       state.view = btn.dataset.view;
+      state.watchlistOnly = false;
       applyControlsFromState();
       syncStateToURL();
       renderAll();
     });
   }
+
+  // Mobile Bottom Tab Bar
+  els.mobileTabBar?.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-tab]');
+    if (!tab) return;
+    const action = tab.dataset.tab;
+    if (action === 'grid') {
+      state.watchlistOnly = false;
+      state.view = 'grid';
+      applyControlsFromState();
+      syncStateToURL();
+      renderAll();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (action === 'timeline') {
+      state.watchlistOnly = false;
+      state.view = 'timeline';
+      applyControlsFromState();
+      syncStateToURL();
+      renderAll();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (action === 'watchlist') {
+      state.watchlistOnly = !state.watchlistOnly;
+      applyControlsFromState();
+      syncStateToURL();
+      renderAll();
+    } else if (action === 'share') {
+      shareCtrl.openForFeed(getFilteredReleases());
+    } else if (action === 'app') {
+      openInstallModal();
+    }
+  });
 
   // Card & Timeline Event Delegation
   els.container.addEventListener('click', (e) => {
@@ -1089,21 +1299,29 @@ function bindEvents() {
       if (id === 'detail-modal') closeDetailModal();
       if (id === 'share-modal') shareCtrl.close();
       if (id === 'settings-modal') closeSettingsModal();
+      if (id === 'install-modal') closeInstallModal();
     }
   });
 
-  for (const backdrop of [els.detailModal, document.getElementById('share-modal'), els.settingsModal]) {
-    backdrop.addEventListener('click', (e) => {
+  for (const backdrop of [
+    els.detailModal,
+    document.getElementById('share-modal'),
+    els.settingsModal,
+    els.installModal
+  ]) {
+    backdrop?.addEventListener('click', (e) => {
       if (e.target !== backdrop) return;
       if (backdrop.id === 'detail-modal') closeDetailModal();
       if (backdrop.id === 'share-modal') shareCtrl.close();
       if (backdrop.id === 'settings-modal') closeSettingsModal();
+      if (backdrop.id === 'install-modal') closeInstallModal();
     });
   }
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (!document.getElementById('share-modal').hidden) shareCtrl.close();
+    if (!els.installModal.hidden) closeInstallModal();
+    else if (!document.getElementById('share-modal').hidden) shareCtrl.close();
     else if (!els.settingsModal.hidden) closeSettingsModal();
     else if (!els.detailModal.hidden) closeDetailModal();
   });
@@ -1113,27 +1331,6 @@ function bindEvents() {
     readStateFromURL();
     applyControlsFromState();
     renderAll();
-  });
-}
-
-function setupPWA() {
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
-  }
-
-  let deferredPrompt = null;
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredPrompt = e;
-    els.pwaInstallBtn.hidden = false;
-  });
-
-  els.pwaInstallBtn.addEventListener('click', async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    await deferredPrompt.userChoice;
-    deferredPrompt = null;
-    els.pwaInstallBtn.hidden = true;
   });
 }
 

@@ -1,0 +1,33 @@
+{
+  "appId": "app.streamdrop.indiaott",
+  "appName": "StreamDrop",
+  "webDir": "public",
+  "bundledWebRuntime": false,
+  "backgroundColor": "#0D0D0F",
+  "server": {
+    "androidScheme": "https",
+    "iosScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "preferredContentMode": "mobile",
+    "backgroundColor": "#0D0D0F"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 900,
+      "backgroundColor": "#0D0D0F",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#0D0D0F"
+    }
+  }
+}

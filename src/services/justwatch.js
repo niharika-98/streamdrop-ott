@@ -30,6 +30,7 @@ const NEW_TITLES_BY_DATE_QUERY = `
                 fullPath
                 shortDescription
                 originalReleaseYear
+                originalReleaseDate
                 posterUrl
                 backdrops { backdropUrl }
                 genres { shortName translation(language: $language) }
@@ -111,6 +112,7 @@ const REGIONAL_RECENT_QUERY = `
                 fullPath
                 shortDescription
                 originalReleaseYear
+                originalReleaseDate
                 posterUrl
                 backdrops { backdropUrl }
                 genres { shortName translation(language: $language) }
@@ -286,6 +288,9 @@ function normalizeNode(node, dropDateIST, orderIndex) {
   const showContent = isSeason ? node.show?.content : null;
   const content = node.content || {};
 
+  // Only include titles actually released & launched on OTT
+  if (content.isReleased === false) return null;
+
   const baseTitle = isSeason ? (showContent?.title || content.title) : content.title;
   if (!baseTitle) return null;
 
@@ -335,6 +340,8 @@ function normalizeNode(node, dropDateIST, orderIndex) {
   const imdbId = ext.imdbId || showExt.imdbId || null;
 
   const fullPath = content.fullPath || showContent?.fullPath || null;
+  const releaseYear = content.originalReleaseYear || showContent?.originalReleaseYear || null;
+  const originalReleaseDate = content.originalReleaseDate || showContent?.originalReleaseDate || null;
 
   return {
     id: `jw-${node.id}`,
@@ -345,8 +352,8 @@ function normalizeNode(node, dropDateIST, orderIndex) {
     displayTitle,
     originalTitle,
     synopsis: content.shortDescription || showContent?.shortDescription || '',
-    releaseYear: content.originalReleaseYear || showContent?.originalReleaseYear || null,
-    originalReleaseDate: content.originalReleaseDate || null,
+    releaseYear,
+    originalReleaseDate,
     runtimeMinutes: content.runtime || null,
     ageCertification: content.ageCertification || showContent?.ageCertification || null,
     posterUrl,
@@ -381,7 +388,7 @@ export async function fetchJustWatchDailyReleases({ days = 14 } = {}) {
     monetizationTypes: ['FLATRATE', 'FREE', 'ADS']
   };
 
-  // Batch requests (concurrency = 7) for fast, resilient serverless execution
+  // Batch requests (concurrency = 7) with first=100 so busy days (60-95 drops) never truncate titles
   const byDateResults = [];
   const batchSize = 7;
 
@@ -393,7 +400,7 @@ export async function fetchJustWatchDailyReleases({ days = 14 } = {}) {
           country: 'IN',
           language: 'en',
           date,
-          first: 45,
+          first: 100,
           filter
         }).then((data) => ({ date, edges: data?.newTitles?.edges || [] }))
       )

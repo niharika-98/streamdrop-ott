@@ -77,13 +77,12 @@
           <span class="hdr-label-desktop">Share with Friends</span>
         </button>
 
-        <button type="button" class="hdr-btn" id="pwa-install-btn" hidden>
+        <button type="button" class="hdr-btn" id="pwa-install-btn" title="Install StreamDrop as a mobile or desktop app">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
+            <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+            <line x1="12" y1="18" x2="12.01" y2="18"></line>
           </svg>
-          <span class="hdr-label-desktop">Install</span>
+          <span class="hdr-label-desktop">Get App</span>
         </button>
 
         <button type="button" class="hdr-btn icon-only" id="refresh-btn" title="Fetch fresh live India OTT drops now" aria-label="Refresh live releases">
@@ -93,7 +92,7 @@
           </svg>
         </button>
 
-        <button type="button" class="hdr-btn icon-only" id="settings-btn" title="Optional TMDB API Key &amp; Feed Settings" aria-label="Open Settings">
+        <button type="button" class="hdr-btn icon-only" id="settings-btn" title="Optional TMDB API Key &amp; App Settings" aria-label="Open Settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -109,13 +108,16 @@
       <div class="masthead-left">
         <h1>Live India OTT Releases</h1>
         <p class="masthead-desc">
-          Fresh daily Telugu, English &amp; Hindi movies and web series across 9 Indian streaming platforms — newest IST drops first.
+          Fresh Telugu, English &amp; Hindi movies and web series released in the last 2 years &amp; streaming now across 9 India OTTs.
         </p>
       </div>
       <div class="masthead-meta">
         <span class="meta-chip" id="ist-clock-chip" title="Current Indian Standard Time">
           <span class="live-indicator" aria-hidden="true"></span>
           <strong id="ist-clock">--:-- IST</strong>
+        </span>
+        <span class="meta-chip" id="two-year-chip" title="Older catalog re-uploads are hidden automatically">
+          <strong>Last 2 Yrs Only</strong>
         </span>
         <span class="meta-chip" id="feed-source-chip">
           <span id="feed-source-label">Fetching live…</span>
@@ -144,10 +146,15 @@
             <button type="button" class="seg-btn" data-type="series">Web Series</button>
           </div>
 
-          <select id="window-select" class="window-select" aria-label="Release date window">
-            <option value="7">Last 7 days (IST)</option>
-            <option value="14" selected>Last 14 days (IST)</option>
-            <option value="30">Last 30 days (IST)</option>
+          <select id="sort-select" class="window-select" aria-label="Sort releases by">
+            <option value="ott" selected>Sort: OTT Launch (IST)</option>
+            <option value="release">Sort: Movie/Series Release Date</option>
+          </select>
+
+          <select id="window-select" class="window-select" aria-label="OTT drop window">
+            <option value="7">OTT drops: 7 days</option>
+            <option value="14" selected>OTT drops: 14 days</option>
+            <option value="30">OTT drops: 30 days</option>
           </select>
         </div>
 
@@ -285,6 +292,17 @@
           </p>
         </div>
 
+        <div>
+          <label class="field-label" for="api-base-input">Native App API Base URL (optional — for bundled APK/iOS builds)</label>
+          <input
+            type="url"
+            id="api-base-input"
+            class="field-input"
+            placeholder="Leave empty on web (e.g. https://streamdrop-ott.vercel.app)"
+            autocomplete="off"
+          />
+        </div>
+
         <div class="settings-status" id="tmdb-status-box">
           Active mode: Zero-Key Live JustWatch India GraphQL
         </div>
@@ -299,6 +317,102 @@
       </div>
     </div>
   </div>
+
+  <!-- Install StreamDrop App Modal (Android / iOS / Desktop + Capacitor APK) -->
+  <div class="modal-backdrop" id="install-modal" role="dialog" aria-modal="true" aria-labelledby="install-modal-heading" hidden>
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="install-modal-heading">Install StreamDrop App</h2>
+        <button type="button" class="modal-close" data-close-modal="install-modal" aria-label="Close install dialog">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="share-preview-card">
+          <img class="share-preview-poster" src="/icons/icon-192.png" alt="" style="width:56px;height:56px;border-radius:14px;" />
+          <div class="share-preview-meta">
+            <div class="share-preview-title">StreamDrop · Mobile &amp; Desktop App</div>
+            <div class="share-preview-sub">Fullscreen standalone app · Live IST drops · Direct OTT app launch · Home screen shortcuts</div>
+          </div>
+        </div>
+
+        <div id="install-native-cta-wrap" hidden>
+          <button type="button" class="primary-btn" id="install-trigger-btn" style="width:100%;height:44px;">
+            Install StreamDrop Now (1-Tap)
+          </button>
+        </div>
+
+        <div class="install-steps">
+          <div class="install-step-card">
+            <div class="install-step-title">Android (Chrome / Edge / Brave) <span class="install-badge">Instant</span></div>
+            <p class="install-step-desc">
+              Tap <strong>Install StreamDrop Now</strong> above, or tap the browser menu (<strong>⋮</strong>) → <strong>Install app</strong> / <strong>Add to Home screen</strong>. Launches fullscreen with native OTT app deep links.
+            </p>
+          </div>
+
+          <div class="install-step-card">
+            <div class="install-step-title">iPhone &amp; iPad (Safari) <span class="install-badge">iOS App</span></div>
+            <p class="install-step-desc">
+              Tap the <strong>Share</strong> icon (<strong>↑</strong>) at the bottom of Safari → scroll down and tap <strong>Add to Home Screen</strong> → tap <strong>Add</strong>.
+            </p>
+          </div>
+
+          <div class="install-step-card">
+            <div class="install-step-title">Native Android APK / iOS Build <span class="install-badge">Capacitor</span></div>
+            <p class="install-step-desc">
+              Includes <code>capacitor.config.json</code> &amp; build scripts (<code>npm run app:setup &amp;&amp; npm run app:android</code>) in the repository to package a signed Android <code>.apk</code>/<code>.aab</code> or iOS Xcode app.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile App Bottom Tab Bar -->
+  <nav class="mobile-tab-bar" id="mobile-tab-bar" aria-label="Mobile App Navigation">
+    <button type="button" class="mobile-tab is-active" data-tab="grid">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7"></rect>
+        <rect x="14" y="3" width="7" height="7"></rect>
+        <rect x="14" y="14" width="7" height="7"></rect>
+        <rect x="3" y="14" width="7" height="7"></rect>
+      </svg>
+      <span>Drops</span>
+    </button>
+    <button type="button" class="mobile-tab" data-tab="timeline">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="8" y1="6" x2="21" y2="6"></line>
+        <line x1="8" y1="12" x2="21" y2="12"></line>
+        <line x1="8" y1="18" x2="21" y2="18"></line>
+        <circle cx="4" cy="6" r="1.5"></circle>
+        <circle cx="4" cy="12" r="1.5"></circle>
+        <circle cx="4" cy="18" r="1.5"></circle>
+      </svg>
+      <span>Timeline</span>
+    </button>
+    <button type="button" class="mobile-tab" data-tab="watchlist">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
+      </svg>
+      <span class="mobile-tab-badge" id="mobile-watchlist-badge" hidden>0</span>
+      <span>Watchlist</span>
+    </button>
+    <button type="button" class="mobile-tab" data-tab="share">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="18" cy="5" r="3"></circle>
+        <circle cx="6" cy="12" r="3"></circle>
+        <circle cx="18" cy="19" r="3"></circle>
+        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+        <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+      </svg>
+      <span>Share</span>
+    </button>
+    <button type="button" class="mobile-tab" data-tab="app">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+        <line x1="12" y1="18" x2="12.01" y2="18"></line>
+      </svg>
+      <span>Get App</span>
+    </button>
+  </nav>
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 

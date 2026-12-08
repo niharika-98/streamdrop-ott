@@ -10,18 +10,18 @@ Netflix · Prime Video · JioHotstar · Aha · ZEE5 · SonyLIV · ETV Win · Sun
 ## Key Features
 
 - **Live Daily India OTT Drops on Every Open (Zero API Keys)**:
-  - Queries JustWatch GraphQL (`https://apis.justwatch.com/graphql`, `country: IN`, `newTitles` by IST date) live with strict `Cache-Control: no-store` headers and Service Worker `/api/*` cache bypass.
+  - Queries JustWatch GraphQL (`https://apis.justwatch.com/graphql`, `country: IN`, `newTitles` by IST date, up to 100/day + regional India supplements) live with strict `Cache-Control: no-store` headers and Service Worker `/api/*` cache bypass.
   - Returns exact direct OTT title URLs (`standardWebURL`) alongside OS-aware **native app URI / Android Chrome Intent fallbacks**.
-- **Newest Release Date & Time (IST) First**:
-  - All timestamps normalized to Indian Standard Time (`UTC+05:30`), strictly sorted newest IST date & time first.
+- **Strict Last-2-Years Only & Dual Sorting**:
+  - Automatically hides old catalog re-uploads — only movies and web series **released within the last 2 years AND launched on India OTT** are shown.
+  - Sort by **OTT Launch (IST)** (newest IST drop date & time first) OR **Movie/Series Release Date** (newest theatrical/original release date first), with both dates shown on every card and timeline entry.
+- **Installable Mobile & Desktop App + Native Android/iOS Wrapper**:
+  - Full standalone PWA with mobile bottom tab bar, launcher shortcuts, 1-tap Android/Chrome install + iOS Safari "Add to Home Screen" modal.
+  - Includes [`capacitor.config.json`](capacitor.config.json) and [`mobile/README-MOBILE-APP.md`](mobile/README-MOBILE-APP.md) to build native Android `.apk`/`.aab` and iOS apps (`npm run app:setup && npm run app:android`).
 - **Poster Grid + Day-by-Day Timeline Views**:
-  - Switch seamlessly between a high-density responsive Poster Grid and a chronological Day-by-Day Timeline grouped by IST date.
-- **Direct App Launch Toggle**:
-  - Toggle between launching native OTT apps directly on mobile (Android Intent with automatic browser fallback / iOS URI scheme with safe web fallback) or opening exact OTT web title pages.
-- **Watchlist**:
-  - One-tap bookmarking persisted locally in `localStorage` with instant filter view and count badge.
-- **URL-Synced Filters & Deep-Linking**:
-  - Active view (`grid`/`timeline`), OTT platform(s), language (`te`/`en`/`hi`), media type (`movie`/`series`), date window (`7`/`14`/`30`), search query, Watchlist mode, Direct App mode, and open title modals sync automatically to the URL.
+  - Switch seamlessly between a responsive Poster Grid and a chronological Day-by-Day Timeline grouped by OTT Launch Date (IST) or Movie Release Date.
+- **Direct App Launch Toggle, Watchlist & URL-Synced Filters**:
+  - Native OTT app launcher toggle, persistent local Watchlist, and bi-directional URL sync (`view`, `sort`, `lang`, `platform`, `type`, `days`, `q`, `watchlist`, `directApp`, `title`).
 - **Share with Friends Modal + Per-Card Share**:
   - Share either a filtered live view or any individual release card via **WhatsApp**, **Telegram**, **Native Web Share**, or **Copy Link**.
 - **Optional TMDB API Key Settings**:

@@ -9,7 +9,11 @@
   },
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "app:setup": "npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/ios",
+    "app:sync": "npx cap sync",
+    "app:android": "npx cap add android || true && npx cap sync android && npx cap open android",
+    "app:ios": "npx cap add ios || true && npx cap sync ios && npx cap open ios"
   },
   "dependencies": {
     "compression": "^1.8.0",
