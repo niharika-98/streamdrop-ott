@@ -525,20 +525,53 @@ function normalizeSearchOffers(rawOffers = [], title = '') {
   };
 }
 
-function inferSearchLanguages(content, audioLanguages) {
+function inferSearchLanguages(content, audioLanguages, offers = []) {
   const langs = [];
   const labelMap = { te: 'Telugu', en: 'English', hi: 'Hindi', ta: 'Tamil', ml: 'Malayalam', kn: 'Kannada' };
   const orig = content?.originalTitle || '';
-  if (/[\u0C00-\u0C7F]/.test(orig)) langs.push('te');
-  if (/[\u0900-\u097F]/.test(orig)) langs.push('hi');
-  for (const l of audioLanguages || []) {
-    if (['te', 'en', 'hi'].includes(l) && !langs.includes(l)) langs.push(l);
+  const titleText = `${content?.title || ''} ${orig}`;
+  const countries = (content?.productionCountries || []).map((c) => String(c).toUpperCase());
+  const audio = audioLanguages || [];
+  const platforms = (offers || []).map((o) => o.platformId);
+
+  const hasTeluguScript = /[\u0C00-\u0C7F]/.test(titleText);
+  const hasSouthScript = /[\u0C00-\u0C7F\u0B80-\u0BFF\u0D00-\u0D7F\u0C80-\u0CFF]/.test(titleText);
+  const hasDevanagariScript = /[\u0900-\u097F]/.test(titleText);
+  const isCrunchyroll = platforms.includes('cru');
+  const hasSouthPlatform = platforms.includes('aha') || platforms.includes('etv') || platforms.includes('snx');
+  const foreignMajor = new Set(['US', 'GB', 'UK', 'AU', 'CA', 'JP', 'KR', 'CN', 'FR', 'DE', 'ES', 'IT']);
+  const isMixedForeignEn =
+    countries.includes('IN') &&
+    countries.some((c) => foreignMajor.has(c)) &&
+    audio.includes('en') &&
+    !hasSouthScript &&
+    !hasDevanagariScript &&
+    !hasSouthPlatform;
+
+  const isIndian =
+    !isCrunchyroll &&
+    !isMixedForeignEn &&
+    (hasSouthScript || hasDevanagariScript || hasSouthPlatform || countries.includes('IN'));
+
+  const southAudioCount = audio.filter((l) => ['te', 'ta', 'ml', 'kn'].includes(l)).length;
+  const isSouthIndian =
+    isIndian &&
+    !hasDevanagariScript &&
+    (hasSouthScript || hasSouthPlatform || (audio.includes('te') && (!audio.includes('hi') || southAudioCount >= 2)));
+
+  if (isSouthIndian && (hasTeluguScript || audio.includes('te') || hasSouthPlatform || audio.length === 0)) {
+    langs.push('te');
+  }
+  if (isIndian && (hasDevanagariScript || audio.includes('hi') || (audio.length === 0 && !hasTeluguScript))) {
+    if (!langs.includes('hi')) langs.push('hi');
+  }
+  if (isCrunchyroll || audio.includes('en') || !isIndian) {
+    if (!langs.includes('en')) langs.push('en');
   }
   if (langs.length === 0) {
-    const countries = (content?.productionCountries || []).map((c) => String(c).toUpperCase());
-    if (countries.includes('IN')) langs.push('hi');
-    else langs.push('en');
+    langs.push(isIndian ? 'hi' : 'en');
   }
+
   return {
     primaryLanguage: langs[0],
     languages: langs,
@@ -606,7 +639,7 @@ export async function searchJustWatchIndia(searchQuery, { limit = 24 } = {}) {
         (votes >= 5000 ? 18 : (votes >= 1000 ? 10 : 0))).toFixed(2)
     );
 
-    const langInfo = inferSearchLanguages(content, audioLanguages);
+    const langInfo = inferSearchLanguages(content, audioLanguages, offers);
     const fullPath = content.fullPath || null;
     const productionCountries = (content.productionCountries || []).map((c) => String(c).toUpperCase());
     const synopsis = content.shortDescription || '';

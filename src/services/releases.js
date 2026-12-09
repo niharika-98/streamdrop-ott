@@ -6,29 +6,42 @@ import { enrichWithTmdb } from './tmdb.js';
 
 const TARGET_LANGUAGES = ['te', 'en', 'hi'];
 const ENGLISH_COUNTRIES = new Set(['US', 'GB', 'UK', 'AU', 'CA', 'NZ', 'IE']);
+const FOREIGN_MAJOR_COUNTRIES = new Set([
+  'US', 'GB', 'UK', 'AU', 'CA', 'NZ', 'IE',
+  'JP', 'KR', 'CN', 'TW', 'HK',
+  'FR', 'DE', 'ES', 'IT', 'PT', 'RU', 'SE', 'NO', 'DK', 'FI', 'NL', 'PL', 'TR', 'MX', 'BR', 'AR'
+]);
+
+const SOUTH_AUDIO_CODES = new Set(['te', 'ta', 'ml', 'kn']);
+const NORTH_REGIONAL_AUDIO_CODES = new Set(['bn', 'mr', 'pa', 'gu', 'or', 'as']);
 
 const SOUTH_INDIAN_SCRIPTS = [
+  /[\u0C00-\u0C7F]/, // Telugu
   /[\u0B80-\u0BFF]/, // Tamil
   /[\u0D00-\u0D7F]/, // Malayalam
   /[\u0C80-\u0CFF]/  // Kannada
 ];
 
-const NON_TARGET_SCRIPTS = [
-  /[\u0B80-\u0BFF]/, // Tamil
-  /[\u0D00-\u0D7F]/, // Malayalam
-  /[\u0C80-\u0CFF]/, // Kannada
+const FOREIGN_NON_INDIAN_SCRIPTS = [
+  /[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/, // Japanese / Chinese / Korean
+  /[\u0400-\u04FF]/, // Cyrillic
+  /[\u0600-\u06FF]/, // Arabic
+  /[\u0E00-\u0E7F]/  // Thai
+];
+
+const NON_TARGET_INDIAN_SCRIPTS = [
   /[\u0980-\u09FF]/, // Bengali
   /[\u0A80-\u0AFF]/, // Gujarati
-  /[\u0A00-\u0A7F]/, // Gurmukhi (Punjabi)
-  /[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/ // CJK / Korean
+  /[\u0A00-\u0A7F]/  // Gurmukhi (Punjabi)
 ];
 
 const TELUGU_SCRIPT = /[\u0C00-\u0C7F]/;
 const DEVANAGARI_SCRIPT = /[\u0900-\u097F]/;
 
 const NON_TARGET_TITLE_CUES = /\((tamil|malayalam|kannada|bengali|marathi|punjabi|gujarati|odia)\)/i;
-const TELUGU_TITLE_CUES = /\((telugu)\)|\b(telugu|tollywood|etv|jabardasth|rudravanam|sankranthi|brahmotsavam)\b/i;
-const HINDI_TITLE_CUES = /\((hindi)\)|\b(kapil|panchayat|mirzapur|pati patni|bareilly|saathi|ishq|pyaar|dil|duniya|zindagi|raaz|khiladi|mahabharat|ramayan|bigg boss hindi|criminal justice|gullak|kota factory|family man)\b/i;
+const TELUGU_TITLE_CUES = /\((telugu)\)|\b(telugu|tollywood|etv|jabardasth|rudravanam|sankranthi|brahmotsavam|godavari|telangana|andhra|hyderabad|kutumbam|vimanam|kaagitham|podarillu|vadhala|jayammu)\b/i;
+const SOUTH_INDIAN_CUES = /\b(tollywood|mollywood|kollywood|sandalwood|telugu|tamil|malayalam|kannada|godavari|andhra|telangana|hyderabad|chennai|kochi|kerala|bengaluru|kutumbam|vimanam|kaagitham|vadhala|podarillu|kuttram|mookuthi|rekhachithram|selvam|ghantasala|kandregula|puttaswamy|katukuri|damaraju|sripada|vuthaluru|venkatesh|nara rohith|nivetha|srinidhi|jagapati|avasara|karumanchi|bhargava|thiruvothu|thirumeni|manimegalai|vijayaraghavan|anaswara|asif ali|mahesh babu|prabhas|allu arjun|chiranjeevi|pawan kalyan|ram charan|nani|dhanush|suriya|karthi|vijay sethupathi|mammootty|mohanlal|fahadh|dulquer|yash|rishab shetty|rakshit shetty|reddy|naidu|sastry|menon|nair|pillai)\b/i;
+const HINDI_TITLE_CUES = /\((hindi)\)|\b(kapil|kaun banega|crorepati|panchayat|mirzapur|pati patni|bareilly|saathi|ishq|pyaar|dil|duniya|zindagi|raaz|khiladi|mahabharat|ramayan|dharmayudh|bigg boss hindi|criminal justice|gullak|kota factory|family man|drishyam|sasural|kyunki|rishton|kehte|jatt|puttar|humnava|dhai chaal|shagun|shehnaaiyan|bewafaiyaan|narmada|bhavan|kasoor|keetanu|shatak|chudail|uttar|badalte|sarkar|mohabbat|kahaani|deewana|baaghi|singham|stree|bhool bhulaiyaa)\b/i;
 
 export const LANGUAGE_META = {
   te: { code: 'te', name: 'Telugu', short: 'TE' },
@@ -103,10 +116,11 @@ function evaluateReleaseRecency(item, cutoffDateIST, todayIST) {
 }
 
 /**
- * Classifies each drop into Telugu (te), English (en), and/or Hindi (hi)
- * using Unicode script, JustWatch audio tracks, TMDB original_language,
- * Crunchyroll Anime English sub/dub support, Netflix India pan-India audio awareness,
- * platform affinity, and production countries.
+ * Classifies each drop into Telugu (te), Hindi (hi), and/or English (en)
+ * while enforcing regional origin rules:
+ * - Telugu (te): South Indian origin ONLY (never foreign dubs or North Indian Hindi originals)
+ * - Hindi (hi): Indian / North Indian origin ONLY (never foreign dubs or non-Hindi regional-only titles)
+ * - English (en): Global / outside India allowed (Hollywood, international, Crunchyroll anime, Indian English)
  */
 function classifyLanguages(item) {
   const matched = new Set();
@@ -114,97 +128,141 @@ function classifyLanguages(item) {
   let panIndiaNetflixAudio = false;
 
   const titleText = `${item.title || ''} ${item.originalTitle || ''}`;
+  const fullContextText = [
+    item.title || '',
+    item.originalTitle || '',
+    item.synopsis || '',
+    ...(item.cast || []),
+    ...(item.directors || [])
+  ].join(' ');
+  const origTitle = item.originalTitle || '';
   const audio = item.audioLanguages || [];
   const countries = item.productionCountries || [];
   const platforms = (item.offers || []).map((o) => o.platformId);
   const tmdbOrig = item.tmdbOriginalLanguage;
 
-  // 1. Explicit Unicode script detection
-  if (TELUGU_SCRIPT.test(titleText)) {
-    matched.add('te');
-    primary = 'te';
-  }
-  if (DEVANAGARI_SCRIPT.test(titleText)) {
-    matched.add('hi');
-    if (!primary) primary = 'hi';
-  }
-
-  // 2. TMDB original_language (when user configured TMDB key)
-  if (tmdbOrig && TARGET_LANGUAGES.includes(tmdbOrig)) {
-    matched.add(tmdbOrig);
-    if (!primary) primary = tmdbOrig;
-  }
-
-  // 3. Explicit JustWatch audio language tracks
-  for (const lang of audio) {
-    if (TARGET_LANGUAGES.includes(lang)) {
-      matched.add(lang);
-    }
-  }
-
-  // 4. Title cues
-  if (TELUGU_TITLE_CUES.test(titleText)) {
-    matched.add('te');
-    if (!primary) primary = 'te';
-  }
-  if (HINDI_TITLE_CUES.test(titleText)) {
-    matched.add('hi');
-    if (!primary) primary = 'hi';
-  }
-
-  // 5. Crunchyroll & Anime India support (English Sub/Dub always available on Crunchyroll India, plus TE/HI dubs)
-  if (platforms.includes('cru')) {
-    matched.add('en');
-    if (!primary) primary = 'en';
-  }
-
-  // 6. Netflix India Pan-India handling:
-  // JustWatch returns empty audioLanguages[] for ALL Netflix titles.
-  const isNetflixWithoutAudio = platforms.includes('nfx') && audio.length === 0;
-  const isSouthIndianScript = SOUTH_INDIAN_SCRIPTS.some((re) => re.test(item.originalTitle || ''));
-
-  if (matched.size === 0 && isNetflixWithoutAudio && countries.includes('IN')) {
-    if (isSouthIndianScript) {
-      matched.add('te');
-      matched.add('hi');
-      primary = 'te';
-      panIndiaNetflixAudio = true;
-    } else if (!NON_TARGET_TITLE_CUES.test(titleText)) {
-      matched.add('hi');
-      matched.add('te');
-      primary = 'hi';
-      panIndiaNetflixAudio = true;
-    }
-  }
-
-  // 7. Platform & production country heuristics when audioLanguages is empty
-  const hasForeignNonTargetScript = NON_TARGET_SCRIPTS.some((re) => re.test(item.originalTitle || ''));
+  const hasTeluguScript = TELUGU_SCRIPT.test(titleText);
+  const hasSouthScript = SOUTH_INDIAN_SCRIPTS.some((re) => re.test(titleText));
+  const hasDevanagariScript = DEVANAGARI_SCRIPT.test(titleText);
+  const hasIndianScript = hasSouthScript || hasDevanagariScript;
+  const hasForeignScript = FOREIGN_NON_INDIAN_SCRIPTS.some((re) => re.test(origTitle));
+  const hasNonTargetIndianScript = NON_TARGET_INDIAN_SCRIPTS.some((re) => re.test(origTitle));
   const hasNonTargetRegionalCue = NON_TARGET_TITLE_CUES.test(titleText);
 
-  if (matched.size === 0) {
-    if (platforms.includes('aha') || platforms.includes('etv')) {
-      if (!hasNonTargetRegionalCue) {
-        matched.add('te');
-        primary = 'te';
-      }
-    } else if (!hasForeignNonTargetScript && !hasNonTargetRegionalCue) {
-      if (countries.some((c) => ENGLISH_COUNTRIES.has(c))) {
-        matched.add('en');
-        primary = 'en';
-      } else if (countries.includes('IN')) {
-        if (platforms.includes('snx')) {
-          return null;
-        }
+  const hasSouthPlatform = platforms.includes('aha') || platforms.includes('etv') || platforms.includes('snx');
+  const isCrunchyroll = platforms.includes('cru');
+  const hasSouthAudio = audio.some((l) => SOUTH_AUDIO_CODES.has(l));
+  const southAudioCount = audio.filter((l) => SOUTH_AUDIO_CODES.has(l)).length;
+  const hasNorthRegionalAudio = audio.some((l) => NORTH_REGIONAL_AUDIO_CODES.has(l));
+  const hasSouthCue = TELUGU_TITLE_CUES.test(titleText) || SOUTH_INDIAN_CUES.test(fullContextText);
+  const hasHindiCue = HINDI_TITLE_CUES.test(titleText);
+
+  // Determine whether this is an authentic Indian-origin production (not a foreign title dubbed in India)
+  const isMixedForeignEnglishCoProd =
+    countries.includes('IN') &&
+    countries.some((c) => FOREIGN_MAJOR_COUNTRIES.has(c)) &&
+    audio.includes('en') &&
+    !hasIndianScript &&
+    !hasSouthPlatform &&
+    !hasSouthCue &&
+    !hasHindiCue;
+
+  const isIndianOrigin =
+    !isCrunchyroll &&
+    !isMixedForeignEnglishCoProd &&
+    (
+      hasIndianScript ||
+      hasSouthPlatform ||
+      countries.includes('IN') ||
+      (countries.length === 0 && (hasSouthCue || hasHindiCue) && !hasForeignScript)
+    );
+
+  // Within Indian productions, distinguish North Indian / Hindi-original vs South Indian
+  const isMarathiOnly = audio.length > 0 && audio.every((l) => l === 'mr');
+
+  const isNorthIndianOrigin =
+    isIndianOrigin &&
+    !isMarathiOnly &&
+    (
+      hasDevanagariScript ||
+      hasHindiCue ||
+      tmdbOrig === 'hi' ||
+      (audio.includes('hi') && !hasSouthAudio && !hasSouthScript && !hasSouthPlatform && !hasSouthCue) ||
+      (audio.includes('hi') && hasNorthRegionalAudio && !hasSouthScript && !hasSouthPlatform && !hasSouthCue)
+    );
+
+  const isSouthIndianOrigin =
+    isIndianOrigin &&
+    !isNorthIndianOrigin &&
+    (
+      hasSouthScript ||
+      hasSouthPlatform ||
+      ['te', 'ta', 'ml', 'kn'].includes(tmdbOrig) ||
+      hasSouthCue ||
+      (hasSouthAudio && !audio.includes('hi') && !hasNorthRegionalAudio) ||
+      (southAudioCount >= 2 && !hasNorthRegionalAudio)
+    );
+
+  // ---------------------------------------------------------------------------
+  // 1. TELUGU (te) — strictly South Indian origin only
+  // ---------------------------------------------------------------------------
+  if (isSouthIndianOrigin) {
+    const isNetflixSouth = platforms.includes('nfx') && audio.length === 0;
+    const eligibleForTelugu =
+      hasTeluguScript ||
+      TELUGU_TITLE_CUES.test(titleText) ||
+      tmdbOrig === 'te' ||
+      audio.includes('te') ||
+      ((platforms.includes('aha') || platforms.includes('etv')) && !hasNonTargetRegionalCue && (audio.length === 0 || audio.includes('te'))) ||
+      isNetflixSouth;
+
+    if (eligibleForTelugu) {
+      matched.add('te');
+      primary = 'te';
+      if (isNetflixSouth) panIndiaNetflixAudio = true;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. HINDI (hi) — strictly Indian / North Indian origin only (never foreign dubs)
+  // ---------------------------------------------------------------------------
+  if (isIndianOrigin && !isMarathiOnly) {
+    const isNetflixIndianNoAudio = platforms.includes('nfx') && audio.length === 0;
+    const hasExplicitNonHindiAudioOnly = audio.length > 0 && !audio.includes('hi');
+
+    if (!hasExplicitNonHindiAudioOnly) {
+      const eligibleForHindi =
+        audio.includes('hi') ||
+        (hasDevanagariScript && audio.length === 0) ||
+        tmdbOrig === 'hi' ||
+        (hasHindiCue && audio.length === 0) ||
+        (isNetflixIndianNoAudio && !hasNonTargetRegionalCue && !hasNonTargetIndianScript) ||
+        (audio.length === 0 && !isSouthIndianOrigin && !hasSouthPlatform && !hasNonTargetIndianScript && !hasNonTargetRegionalCue && !hasForeignScript);
+
+      if (eligibleForHindi) {
         matched.add('hi');
-        primary = 'hi';
-      } else if (
-        countries.length === 0 &&
-        audio.length === 0 &&
-        /^[A-Za-z0-9\s:'"!?&.,\-–—()]+$/.test(item.originalTitle || '')
-      ) {
-        matched.add('en');
-        primary = 'en';
+        if (!primary || isNorthIndianOrigin) primary = 'hi';
+        if (isNetflixIndianNoAudio && isSouthIndianOrigin) panIndiaNetflixAudio = true;
       }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. ENGLISH (en) — global / outside India allowed + Crunchyroll anime
+  // ---------------------------------------------------------------------------
+  if (isCrunchyroll) {
+    matched.add('en');
+    if (!primary) primary = 'en';
+  } else if (audio.includes('en') || tmdbOrig === 'en') {
+    matched.add('en');
+    if (!primary || !isIndianOrigin) primary = 'en';
+  } else if (!isIndianOrigin && audio.length === 0 && !hasForeignScript && !hasNonTargetRegionalCue) {
+    if (
+      countries.some((c) => ENGLISH_COUNTRIES.has(c)) ||
+      (countries.length === 0 && /^[A-Za-z0-9\s:'"!?&.,\-–—()]+$/.test(origTitle))
+    ) {
+      matched.add('en');
+      if (!primary) primary = 'en';
     }
   }
 
@@ -212,23 +270,11 @@ function classifyLanguages(item) {
 
   // Determine cleanest primary language
   if (!primary) {
-    if (countries.includes('IN')) {
-      if (matched.has('te') && (platforms.includes('aha') || platforms.includes('etv') || audio[0] === 'te')) {
-        primary = 'te';
-      } else if (matched.has('hi')) {
-        primary = 'hi';
-      } else if (matched.has('te')) {
-        primary = 'te';
-      } else {
-        primary = 'en';
-      }
-    } else if (matched.has('en')) {
-      primary = 'en';
-    } else if (matched.has('hi')) {
-      primary = 'hi';
-    } else {
-      primary = 'te';
-    }
+    if (isSouthIndianOrigin && matched.has('te')) primary = 'te';
+    else if (isIndianOrigin && matched.has('hi')) primary = 'hi';
+    else if (matched.has('en')) primary = 'en';
+    else if (matched.has('hi')) primary = 'hi';
+    else primary = 'te';
   }
 
   const orderedLanguages = [primary, ...TARGET_LANGUAGES.filter((l) => l !== primary && matched.has(l))];
@@ -236,6 +282,9 @@ function classifyLanguages(item) {
     primaryLanguage: primary,
     languages: orderedLanguages,
     languageNames: orderedLanguages.map((l) => LANGUAGE_META[l].name),
+    originRegion: isSouthIndianOrigin
+      ? 'south-india'
+      : (isNorthIndianOrigin ? 'north-india' : (isIndianOrigin ? 'india' : 'international')),
     panIndiaAudio: panIndiaNetflixAudio || (matched.has('te') && matched.has('hi'))
   };
 }
