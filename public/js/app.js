@@ -10,15 +10,12 @@ import {
 import { createShareController } from './share.js';
 import {
   apiUrl,
-  getAppEnvironment,
-  getSavedApiBase,
-  setSavedApiBase
+  getAppEnvironment
 } from './app-bridge.js';
 import { createAccountManager } from './account.js';
 
 const STORAGE_KEYS = {
-  DIRECT_APP: 'streamdrop_direct_app_v2',
-  TMDB_KEY: 'streamdrop_tmdb_key_v1'
+  DIRECT_APP: 'streamdrop_direct_app_v2'
 };
 
 const state = {
@@ -38,8 +35,6 @@ const state = {
   q: '',
   directApp: true, // Always ON by default
   openTitleId: null,
-  // Persisted client data
-  tmdbKey: localStorage.getItem(STORAGE_KEYS.TMDB_KEY) || '',
   authTab: 'login', // 'login' | 'signup'
   authPromptMessage: '',
   pendingAction: null,
@@ -64,8 +59,6 @@ const els = {
   accountBtnLabel: document.getElementById('account-btn-label'),
   headerShareBtn: document.getElementById('header-share-btn'),
   refreshBtn: document.getElementById('refresh-btn'),
-  settingsBtn: document.getElementById('settings-btn'),
-  tmdbActiveDot: document.getElementById('tmdb-active-dot'),
   pwaInstallBtn: document.getElementById('pwa-install-btn'),
 
   istClock: document.getElementById('ist-clock'),
@@ -97,20 +90,12 @@ const els = {
   container: document.getElementById('releases-container'),
   detailModal: document.getElementById('detail-modal'),
   detailContent: document.getElementById('detail-content'),
-  settingsModal: document.getElementById('settings-modal'),
   installModal: document.getElementById('install-modal'),
   installNativeCtaWrap: document.getElementById('install-native-cta-wrap'),
   installTriggerBtn: document.getElementById('install-trigger-btn'),
   accountModal: document.getElementById('account-modal'),
   accountModalHeading: document.getElementById('account-modal-heading'),
   accountModalBody: document.getElementById('account-modal-body'),
-
-  tmdbKeyInput: document.getElementById('tmdb-key-input'),
-  apiBaseInput: document.getElementById('api-base-input'),
-  tmdbStatusBox: document.getElementById('tmdb-status-box'),
-  tmdbSaveBtn: document.getElementById('tmdb-save-btn'),
-  tmdbClearBtn: document.getElementById('tmdb-clear-btn'),
-  tmdbToggleVisBtn: document.getElementById('tmdb-toggle-vis-btn'),
 
   mobileTabBar: document.getElementById('mobile-tab-bar'),
   mobileWatchlistBadge: document.getElementById('mobile-watchlist-badge'),
@@ -297,12 +282,9 @@ function renderAccountModal() {
 
   if (user) {
     els.accountModalHeading.textContent = 'Your StreamDrop Account';
-    const syncLabel =
-      session.syncMode === 'cloud-kv'
-        ? 'Cloud Synced (Vercel KV)'
-        : session.syncMode === 'server-file'
-          ? 'Server Synced'
-          : 'Synced on Device · Use Sync Code for other devices';
+    const syncLabel = session.cloudSync
+      ? 'Synced across your devices'
+      : 'Saved on this device · Use Sync Code for other devices';
 
     els.accountModalBody.innerHTML = `
       <div class="account-profile-card">
@@ -422,7 +404,7 @@ function renderAccountModal() {
       </div>
       <div>
         <label class="field-label" for="auth-password-input">Password</label>
-        <input type="password" id="auth-password-input" class="field-input" placeholder="At least 4 characters" minlength="4" required autocomplete="${state.authTab === 'signup' ? 'new-password' : 'current-password'}" />
+        <input type="password" id="auth-password-input" class="field-input" placeholder="${state.authTab === 'signup' ? 'At least 6 characters' : 'Enter your password'}" minlength="${state.authTab === 'signup' ? '6' : '4'}" maxlength="128" required autocomplete="${state.authTab === 'signup' ? 'new-password' : 'current-password'}" />
       </div>
       <div class="settings-status is-err" id="auth-error-box" hidden></div>
       <button type="submit" class="primary-btn" id="auth-submit-btn" style="width:100%;height:42px;">
@@ -574,7 +556,6 @@ function applyControlsFromState() {
 
   updateAccountUI();
   updateLibraryBadges();
-  updateTmdbIndicators();
 }
 
 function getCurrentFilterSummary() {
@@ -606,7 +587,7 @@ const shareCtrl = createShareController({
 });
 
 // ============================================================================
-// Live IST Clock & Live API Fetch (Cache-Control: no-store)
+// Live IST Clock & Live API Fetch
 // ============================================================================
 
 function updateLiveISTClock() {
@@ -630,21 +611,15 @@ async function fetchLiveReleases({ silent = false } = {}) {
   els.refreshBtn.classList.add('is-loading');
 
   try {
-    const headers = {};
-    if (state.tmdbKey) {
-      headers['X-TMDB-Key'] = state.tmdbKey;
-    }
-
     const endpoint = apiUrl(`/api/releases?days=${state.days}&sort=${state.sort}&_t=${Date.now()}`);
     const res = await fetch(endpoint, {
       method: 'GET',
-      cache: 'no-store',
-      headers
+      cache: 'no-store'
     });
 
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
-      throw new Error(errBody.error || `Server returned ${res.status}`);
+      throw new Error(errBody.error || 'Unable to load latest releases.');
     }
 
     const data = await res.json();
@@ -654,10 +629,10 @@ async function fetchLiveReleases({ silent = false } = {}) {
 
     account.refreshSnapshots(state.releases);
 
-    els.feedSourceLabel.textContent = `${data.source} · Synced ${data.fetchedAt?.timeLabel || 'now'}`;
+    els.feedSourceLabel.textContent = `Live · Updated ${data.fetchedAt?.timeLabel || 'now'}`;
     if (data.twoYearCutoffDate && els.twoYearChip) {
       els.twoYearChip.innerHTML = `<strong>Released ≥ ${escapeHtml(data.twoYearCutoffDate.slice(0, 7))}</strong>`;
-      els.twoYearChip.title = `Only movies & series released in the last 2 years (since ${data.twoYearCutoffDate}) and launched on OTT are shown. ${data.filteredOlderCount || 0} older catalog titles hidden.`;
+      els.twoYearChip.title = `Showing movies & web series released within the last 2 years (since ${data.twoYearCutoffDate}) and streaming now.`;
     }
     els.statTotal.textContent = String(data.totalCount || 0);
     if (data.todayCount > 0) {
@@ -1066,7 +1041,7 @@ function renderCardMarkup(rel) {
       <div class="poster-frame" data-open-detail="${escapeHtml(rel.id)}">
         ${
           rel.posterUrl
-            ? `<img src="${escapeHtml(rel.posterUrl)}" alt="${escapeHtml(rel.displayTitle)} poster" loading="lazy" onerror="this.remove()" />`
+            ? `<img src="${escapeHtml(rel.posterUrl)}" alt="${escapeHtml(rel.displayTitle)} poster" loading="lazy" />`
             : ''
         }
         <div class="poster-fallback" ${rel.posterUrl ? 'style="z-index:-1;"' : ''}>
@@ -1313,20 +1288,20 @@ function renderAll() {
       renderSkeletons();
       return;
     }
-    const isEtvOnly = state.platforms.size === 1 && state.platforms.has('etv') && !state.tmdbKey;
+    const isEtvOnly = state.platforms.size === 1 && state.platforms.has('etv');
     const emptyTitles = {
       wishlist: 'Your Wishlist is empty',
       liked: 'No Liked titles yet',
       watched: 'No Watched titles yet',
-      all: 'No matching OTT drops found'
+      all: isEtvOnly ? 'No recent ETV Win drops in this window' : 'No matching OTT drops found'
     };
     const emptyDescs = {
       wishlist: 'Tap Wishlist on any movie or web series card to save it here.',
       liked: 'Tap Like on any movie or web series you enjoyed to track your favorites.',
       watched: 'Tap Watched on titles you have already seen to tag them as Already Watched and track them here.',
       all: isEtvOnly
-        ? 'ETV Win is not yet indexed in JustWatch India\'s zero-key catalog. Add your optional free TMDB API key in Settings to enable live ETV Win discovery, or open ETV Win directly.'
-        : 'Only movies & series released in the last 2 years and launched on OTT are shown. Try expanding the OTT drop window to 30 days or resetting active filters.'
+        ? 'Browse the ETV Win catalog directly or explore latest releases across other streaming platforms.'
+        : 'Only movies & series released in the last 2 years and launched on OTT are shown here. Try searching any title above or expanding the date window.'
     };
 
     els.container.innerHTML = `
@@ -1336,15 +1311,14 @@ function renderAll() {
         <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
           ${
             isEtvOnly && state.list === 'all'
-              ? `<button type="button" class="primary-btn" id="empty-open-settings">Add Free TMDB Key</button>
-                 <a href="https://www.etvwin.com/" target="_blank" rel="noopener noreferrer" class="secondary-btn">Open ETV Win</a>`
+              ? `<a href="https://www.etvwin.com/" target="_blank" rel="noopener noreferrer" class="primary-btn">Open ETV Win</a>
+                 <button type="button" class="secondary-btn" id="empty-reset-btn">Show All OTTs</button>`
               : `<button type="button" class="primary-btn" id="empty-reset-btn">${state.list !== 'all' ? 'Back to Live Feed' : 'Reset Filters'}</button>`
           }
         </div>
       </div>
     `;
     document.getElementById('empty-reset-btn')?.addEventListener('click', resetFilters);
-    document.getElementById('empty-open-settings')?.addEventListener('click', openSettingsModal);
     return;
   }
 
@@ -1385,13 +1359,12 @@ function renderDetailModal(rel) {
   const watched = account.has('watched', rel.id);
   const runtime = rel.runtimeMinutes ? `${rel.runtimeMinutes} min` : null;
   const facts = [
-    `OTT: ${rel.shortDate} · ${rel.releaseTimeIST}`,
+    rel.isCatalogSearch ? 'Streaming Guide' : `OTT: ${rel.shortDate} · ${rel.releaseTimeIST}`,
     rel.movieReleaseLabel ? `Released: ${rel.movieReleaseLabel}` : null,
     rel.type === 'series' ? (rel.seasonLabel || 'Web Series') : 'Movie',
     runtime,
     rel.ageCertification,
-    rel.imdbScore ? `IMDb ${rel.imdbScore}` : null,
-    rel.tmdbScore ? `TMDB ${rel.tmdbScore}` : null
+    rel.imdbScore ? `IMDb ${rel.imdbScore}` : (rel.tmdbScore ? `★ ${rel.tmdbScore}` : null)
   ].filter(Boolean);
 
   const offersHtml = (rel.offers || [])
@@ -1410,21 +1383,26 @@ function renderDetailModal(rel) {
               <span class="type-tag">${escapeHtml(o.quality || 'HD')}</span>
               <span class="type-tag">${escapeHtml(o.monetizationType || 'STREAM')}</span>
             </div>
-            <span class="detail-offer-url">${escapeHtml(host)} · Direct Title URL</span>
+            <span class="detail-offer-url">${escapeHtml(host)} · Official Link</span>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" class="primary-btn" style="height:36px;padding:0 14px;font-size:0.8rem;" data-detail-watch="${escapeHtml(o.platformId)}">
               ${playIcon()}
               <span>${state.directApp ? 'Launch App' : 'Watch Now'}</span>
             </button>
-            <button type="button" class="secondary-btn" style="height:36px;padding:0 12px;font-size:0.78rem;" data-detail-native="${escapeHtml(o.platformId)}" title="Try native app URI directly">
-              App URI
+            <button type="button" class="secondary-btn" style="height:36px;padding:0 12px;font-size:0.78rem;" data-detail-native="${escapeHtml(o.platformId)}" title="Open in native app">
+              App Link
             </button>
           </div>
         </div>
       `;
     })
     .join('');
+
+  const safeTrailer =
+    typeof rel.trailerUrl === 'string' && /^https:\/\/(www\.)?youtube\.com\/watch\?v=[\w-]+$/i.test(rel.trailerUrl)
+      ? rel.trailerUrl
+      : null;
 
   els.detailContent.innerHTML = `
     <div class="detail-hero">
@@ -1459,8 +1437,8 @@ function renderDetailModal(rel) {
           <span>Share</span>
         </button>
         ${
-          rel.trailerUrl
-            ? `<a href="${escapeHtml(rel.trailerUrl)}" target="_blank" rel="noopener noreferrer" class="secondary-btn" style="height:38px;">Watch Trailer</a>`
+          safeTrailer
+            ? `<a href="${escapeHtml(safeTrailer)}" target="_blank" rel="noopener noreferrer" class="secondary-btn" style="height:38px;">Watch Trailer</a>`
             : ''
         }
       </div>
@@ -1473,14 +1451,9 @@ function renderDetailModal(rel) {
           offersHtml ||
           `<div class="detail-offer-row">
             <div class="detail-offer-info">
-              <span style="font-size:0.86rem;font-weight:600;">Not currently streaming on a tracked India OTT</span>
-              <span class="detail-offer-url">Save to your Wishlist to track it!</span>
+              <span style="font-size:0.86rem;font-weight:600;">Not currently streaming in India</span>
+              <span class="detail-offer-url">Save to your Wishlist to keep track of it.</span>
             </div>
-            ${
-              rel.justwatchUrl
-                ? `<a href="${escapeHtml(rel.justwatchUrl)}" target="_blank" rel="noopener noreferrer" class="secondary-btn" style="height:36px;font-size:0.8rem;">Check JustWatch</a>`
-                : ''
-            }
           </div>`
         }</div>
       </div>
@@ -1549,88 +1522,7 @@ function closeDetailModal() {
 }
 
 // ============================================================================
-// Optional TMDB API Key & Native App API Base Settings Modal
-// ============================================================================
-
-function updateTmdbIndicators() {
-  const hasKey = Boolean(state.tmdbKey);
-  els.tmdbActiveDot.hidden = !hasKey;
-  els.tmdbKeyInput.value = state.tmdbKey;
-  if (els.apiBaseInput) {
-    els.apiBaseInput.value = getSavedApiBase();
-  }
-  els.tmdbStatusBox.className = `settings-status ${hasKey ? 'is-ok' : ''}`;
-  els.tmdbStatusBox.textContent = hasKey
-    ? 'TMDB API key saved locally — live JustWatch feed + TMDB enrichment & ETV Win discovery enabled.'
-    : 'Active mode: Zero-Key Live JustWatch India GraphQL (no API key required).';
-}
-
-function openSettingsModal() {
-  updateTmdbIndicators();
-  els.settingsModal.hidden = false;
-}
-
-function closeSettingsModal() {
-  els.settingsModal.hidden = true;
-}
-
-async function handleSaveTmdbKey() {
-  const key = els.tmdbKeyInput.value.trim();
-  const prevApiBase = getSavedApiBase();
-  const nextApiBase = setSavedApiBase(els.apiBaseInput?.value || '');
-
-  if (!key) {
-    if (nextApiBase !== prevApiBase) {
-      showToast(nextApiBase ? `App API server set to ${nextApiBase}` : 'App API server reset to same-origin');
-      closeSettingsModal();
-      fetchLiveReleases({ silent: false });
-      return;
-    }
-    handleClearTmdbKey();
-    return;
-  }
-
-  els.tmdbSaveBtn.disabled = true;
-  els.tmdbSaveBtn.textContent = 'Verifying…';
-
-  try {
-    const res = await fetch(apiUrl('/api/tmdb/verify'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store',
-      body: JSON.stringify({ apiKey: key })
-    });
-    const data = await res.json();
-    if (!res.ok || !data.valid) {
-      els.tmdbStatusBox.className = 'settings-status is-err';
-      els.tmdbStatusBox.textContent = data.message || 'Invalid TMDB key.';
-      return;
-    }
-    state.tmdbKey = key;
-    localStorage.setItem(STORAGE_KEYS.TMDB_KEY, key);
-    updateTmdbIndicators();
-    showToast('Settings saved! Refreshing live feed…');
-    closeSettingsModal();
-    fetchLiveReleases({ silent: false });
-  } catch (err) {
-    els.tmdbStatusBox.className = 'settings-status is-err';
-    els.tmdbStatusBox.textContent = `Verification error: ${err.message}`;
-  } finally {
-    els.tmdbSaveBtn.disabled = false;
-    els.tmdbSaveBtn.textContent = 'Verify & Save';
-  }
-}
-
-function handleClearTmdbKey() {
-  state.tmdbKey = '';
-  localStorage.removeItem(STORAGE_KEYS.TMDB_KEY);
-  updateTmdbIndicators();
-  showToast('TMDB key cleared — using Zero-Key JustWatch Live');
-  fetchLiveReleases({ silent: false });
-}
-
-// ============================================================================
-// Install App Modal & PWA + Capacitor Setup
+// Install App Modal & PWA Setup
 // ============================================================================
 
 let deferredInstallPrompt = null;
@@ -1667,7 +1559,7 @@ function setupPWA() {
     els.pwaInstallBtn.hidden = true;
   }
 
-  if ('serviceWorker' in navigator && !env.isCapacitor) {
+  if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
 
@@ -1783,15 +1675,16 @@ function bindEvents() {
   // Refresh live button
   els.refreshBtn.addEventListener('click', () => fetchLiveReleases({ silent: true }));
 
-  // Settings modal buttons
-  els.settingsBtn.addEventListener('click', openSettingsModal);
-  els.tmdbSaveBtn.addEventListener('click', handleSaveTmdbKey);
-  els.tmdbClearBtn.addEventListener('click', handleClearTmdbKey);
-  els.tmdbToggleVisBtn.addEventListener('click', () => {
-    const isPw = els.tmdbKeyInput.type === 'password';
-    els.tmdbKeyInput.type = isPw ? 'text' : 'password';
-    els.tmdbToggleVisBtn.textContent = isPw ? 'Hide' : 'Show';
-  });
+  // CSP-safe poster image error fallback (no inline onerror attributes)
+  els.container.addEventListener(
+    'error',
+    (e) => {
+      if (e.target && e.target.tagName === 'IMG') {
+        e.target.remove();
+      }
+    },
+    true
+  );
 
   // Platform rail delegation
   els.platformRail.addEventListener('click', (e) => {
@@ -1964,7 +1857,6 @@ function bindEvents() {
       const id = closeBtn.dataset.closeModal;
       if (id === 'detail-modal') closeDetailModal();
       if (id === 'share-modal') shareCtrl.close();
-      if (id === 'settings-modal') closeSettingsModal();
       if (id === 'install-modal') closeInstallModal();
       if (id === 'account-modal') closeAccountModal();
     }
@@ -1973,7 +1865,6 @@ function bindEvents() {
   for (const backdrop of [
     els.detailModal,
     document.getElementById('share-modal'),
-    els.settingsModal,
     els.installModal,
     els.accountModal
   ]) {
@@ -1981,7 +1872,6 @@ function bindEvents() {
       if (e.target !== backdrop) return;
       if (backdrop.id === 'detail-modal') closeDetailModal();
       if (backdrop.id === 'share-modal') shareCtrl.close();
-      if (backdrop.id === 'settings-modal') closeSettingsModal();
       if (backdrop.id === 'install-modal') closeInstallModal();
       if (backdrop.id === 'account-modal') closeAccountModal();
     });
@@ -1992,7 +1882,6 @@ function bindEvents() {
     if (!els.accountModal.hidden) closeAccountModal();
     else if (!els.installModal.hidden) closeInstallModal();
     else if (!document.getElementById('share-modal').hidden) shareCtrl.close();
-    else if (!els.settingsModal.hidden) closeSettingsModal();
     else if (!els.detailModal.hidden) closeDetailModal();
   });
 

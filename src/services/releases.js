@@ -303,7 +303,7 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '', sort = 
       orderOffsetMinutes: item._orderIndex || 0
     });
 
-    const { _orderIndex, dropDateIST, tmdbOriginalLanguage, ...cleanItem } = item;
+    const { _orderIndex, dropDateIST, tmdbOriginalLanguage, source: _src, justwatchUrl: _jw, externalIds: _ext, ...cleanItem } = item;
     const genreTags = Array.isArray(cleanItem.genreTags) && cleanItem.genreTags.length > 0
       ? cleanItem.genreTags
       : deriveGenreTags(cleanItem);
@@ -383,10 +383,6 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '', sort = 
     windowDays: clampedDays,
     sort: sortMode,
     twoYearCutoffDate,
-    filteredOlderCount,
-    source: tmdbActive ? 'JustWatch GraphQL (Live) + TMDB' : 'JustWatch GraphQL (Live · Zero-Key)',
-    tmdbActive,
-    tmdbAddedCount,
     totalCount: releases.length,
     todayCount,
     latestDropDateIST,
@@ -397,7 +393,7 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '', sort = 
       languages: languageCounts,
       types: typeCounts
     },
-    platforms: PLATFORMS.map(({ searchUrl, ...p }) => p),
+    platforms: PLATFORMS.map(({ searchUrl, jwShortName, jwPackageId, tmdbProviderId, ...p }) => p),
     genresCatalog: GENRE_CATALOG,
     releases
   };

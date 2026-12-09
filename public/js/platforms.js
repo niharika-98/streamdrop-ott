@@ -49,13 +49,32 @@ function detectOS() {
   return 'desktop';
 }
 
+const ALLOWED_APP_SCHEMES = /^(?:https|nflx|aiv|primevideo|hotstar|aha|zee5|sonyliv|etvwin|sunnxt|videos|crunchyroll|intent):\/\//i;
+
+function isSafeHttpsUrl(url) {
+  if (typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isSafeAppTarget(url) {
+  return typeof url === 'string' && ALLOWED_APP_SCHEMES.test(url);
+}
+
 /**
  * Launches either the native OTT app URI (with automatic exact web URL fallback)
  * when Direct App Launch is ON, or opens the exact OTT title web URL when OFF.
  */
 export function launchOttOffer(offer, title, directAppEnabled, notify) {
   if (!offer) return;
-  const webUrl = offer.webUrl || CLIENT_PLATFORM_MAP[offer.platformId]?.webHome;
+  const fallbackHome = CLIENT_PLATFORM_MAP[offer.platformId]?.webHome || '';
+  const webUrl = isSafeHttpsUrl(offer.webUrl) ? offer.webUrl : fallbackHome;
+  if (!isSafeHttpsUrl(webUrl)) return;
+
   const platformName = offer.platformName || offer.shortLabel || 'OTT';
 
   if (!directAppEnabled) {
@@ -65,15 +84,14 @@ export function launchOttOffer(offer, title, directAppEnabled, notify) {
 
   const os = detectOS();
 
-  if (os === 'android' && offer.androidIntent && offer.androidIntent.startsWith('intent://')) {
+  if (os === 'android' && typeof offer.androidIntent === 'string' && offer.androidIntent.startsWith('intent://')) {
     notify?.(`Opening ${platformName} app for "${title}"…`);
     window.location.href = offer.androidIntent;
     return;
   }
 
-  if (os === 'ios' && offer.iosUri) {
+  if (os === 'ios' && isSafeAppTarget(offer.iosUri)) {
     if (offer.iosUri.startsWith('https://')) {
-      // Universal Link (e.g., Apple TV+)
       window.open(offer.iosUri, '_blank', 'noopener,noreferrer');
       return;
     }
@@ -99,15 +117,14 @@ export function launchOttOffer(offer, title, directAppEnabled, notify) {
     return;
   }
 
-  // Desktop: open exact OTT title URL directly (native scheme handlers are unreliable on desktop browsers)
   window.open(webUrl, '_blank', 'noopener,noreferrer');
-  notify?.(`Opened exact ${platformName} title page (Direct App URI active on mobile)`);
+  notify?.(`Opened ${platformName} (Direct App launches native app on mobile)`);
 }
 
 export function triggerNativeAppUri(offer, notify) {
   if (!offer) return;
-  const target = offer.appUri || offer.iosUri || offer.webUrl;
+  const target = [offer.appUri, offer.iosUri, offer.webUrl].find(isSafeAppTarget);
   if (!target) return;
-  notify?.(`Invoking native URI: ${target.slice(0, 42)}…`);
+  notify?.(`Launching ${offer.shortLabel || 'OTT'} app…`);
   window.location.href = target;
 }

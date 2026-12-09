@@ -724,8 +724,7 @@ export async function searchJustWatchIndia(searchQuery, { limit = 24 } = {}) {
     });
 
     results.push({
-      id: `jw-${node.id}`,
-      source: 'justwatch-search',
+      id: `sd-${node.id}`,
       isCatalogSearch: true,
       type: isSeries ? 'series' : 'movie',
       title: content.title,
@@ -757,11 +756,6 @@ export async function searchJustWatchIndia(searchQuery, { limit = 24 } = {}) {
       subtitleLanguages,
       offers,
       primaryPlatformId: offers[0]?.platformId || null,
-      externalIds: {
-        imdbId: content.externalIds?.imdbId || null,
-        tmdbId: content.externalIds?.tmdbId ? String(content.externalIds.tmdbId).split(':')[0] : null
-      },
-      justwatchUrl: fullPath ? `https://www.justwatch.com${fullPath}` : null,
       releaseDateIST: exactDate || '',
       releaseTimeIST: offers.length > 0 ? 'Streaming Now' : 'Catalog',
       shortDate: movieReleaseLabel || (releaseYear ? String(releaseYear) : 'Catalog'),

@@ -140,8 +140,8 @@ export function createAccountManager({ onChange, showToast }) {
       });
       if (!res.ok) return;
       const data = await res.json();
-      if (data.syncMode) {
-        session.syncMode = data.syncMode;
+      if (typeof data.cloudSync === 'boolean') {
+        session.cloudSync = data.cloudSync;
         writeJson(KEYS.SESSION, session);
       }
       if (data.library) {
@@ -150,18 +150,18 @@ export function createAccountManager({ onChange, showToast }) {
         onChange?.();
       }
     } catch {
-      // Offline / unreachable — keep local copy
+      // Offline — keep local copy
     }
   }
 
   async function signup({ name, email, password }) {
     const cleanEmail = normalizeEmail(email);
-    const cleanName = String(name || '').trim() || cleanEmail.split('@')[0];
+    const cleanName = String(name || '').replace(/[<>"'`]/g, '').trim().slice(0, 40) || cleanEmail.split('@')[0];
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       throw new Error('Please enter a valid email address.');
     }
-    if (!password || password.length < 4) {
-      throw new Error('Password must be at least 4 characters.');
+    if (!password || password.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
     }
 
     const initialLib = emptyLibrary();
@@ -172,18 +172,17 @@ export function createAccountManager({ onChange, showToast }) {
       body: JSON.stringify({
         name: cleanName,
         email: cleanEmail,
-        password,
-        library: initialLib
+        password
       })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.error || `Could not create account (HTTP ${res.status}).`);
+      throw new Error(data.error || 'Could not create account. Please try again.');
     }
 
     const accounts = readJson(KEYS.LOCAL_ACCOUNTS, {});
-    if (data.syncMode === 'device-sync' && accounts[cleanEmail]) {
-      throw new Error('This email already exists on this device. Switch to Sign In.');
+    if (!data.cloudSync && accounts[cleanEmail]) {
+      throw new Error('An account with this email already exists on this device. Switch to Sign In.');
     }
 
     const pwHash = await sha256Hex(`${cleanEmail}:${password}`);
@@ -200,7 +199,7 @@ export function createAccountManager({ onChange, showToast }) {
     session = {
       user: { email: cleanEmail, name: data.user?.name || cleanName },
       token: data.token,
-      syncMode: data.syncMode || 'device-sync'
+      cloudSync: Boolean(data.cloudSync)
     };
     writeJson(KEYS.SESSION, session);
     library = mergedLib;
@@ -236,18 +235,16 @@ export function createAccountManager({ onChange, showToast }) {
       throw new Error(data.error || 'Invalid email or password.');
     }
 
-    // In device-sync (stateless Vercel without KV), validate account existence & password hash locally
-    if (data.syncMode === 'device-sync') {
+    if (!data.cloudSync) {
       if (!localAcc) {
         throw new Error('No account found for this email. Switch to Create Account to sign up.');
       }
       if (localAcc.pwHash && localAcc.pwHash !== pwHash) {
-        throw new Error('Incorrect password for this account.');
+        throw new Error('Invalid email or password.');
       }
     }
 
     const mergedLib = mergeLibraries(localAcc?.library, data.library);
-
     const displayName = data.user?.name || localAcc?.name || cleanEmail.split('@')[0];
     accounts[cleanEmail] = {
       email: cleanEmail,
@@ -261,7 +258,7 @@ export function createAccountManager({ onChange, showToast }) {
     session = {
       user: { email: cleanEmail, name: displayName },
       token: data.token,
-      syncMode: data.syncMode || 'device-sync'
+      cloudSync: Boolean(data.cloudSync)
     };
     writeJson(KEYS.SESSION, session);
     library = mergedLib;
