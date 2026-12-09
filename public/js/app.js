@@ -220,8 +220,8 @@ function handleToggleBucket(bucket, release) {
     wishlist: added ? `Added "${release.title}" to Wishlist` : `Removed "${release.title}" from Wishlist`,
     liked: added ? `Liked "${release.title}"` : `Removed like on "${release.title}"`,
     watched: added
-      ? `Marked "${release.title}" as Watched — moved to bottom`
-      : `Unmarked "${release.title}" as Watched`
+      ? `Marked "${release.title}" as Already Watched`
+      : `Removed Already Watched tag on "${release.title}"`
   };
   showToast(labels[bucket]);
 }
@@ -637,15 +637,8 @@ function getFameScore(item) {
 
 function sortReleasesList(list) {
   const copy = [...list];
-  const pushWatchedToBottom = state.list !== 'watched';
 
   copy.sort((a, b) => {
-    if (pushWatchedToBottom) {
-      const aWatched = account.has('watched', a.id) ? 1 : 0;
-      const bWatched = account.has('watched', b.id) ? 1 : 0;
-      if (aWatched !== bWatched) return aWatched - bWatched;
-    }
-
     if (state.sort === 'famous') {
       const fameDiff = getFameScore(b) - getFameScore(a);
       if (fameDiff !== 0) return fameDiff;
@@ -815,7 +808,7 @@ function playIcon() {
   return `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>`;
 }
 
-function renderCardMarkup(rel, { mutedIfWatched = true } = {}) {
+function renderCardMarkup(rel) {
   const wishlisted = account.has('wishlist', rel.id);
   const liked = account.has('liked', rel.id);
   const watched = account.has('watched', rel.id);
@@ -825,7 +818,7 @@ function renderCardMarkup(rel, { mutedIfWatched = true } = {}) {
   const typeLabel = rel.type === 'series' ? (rel.seasonLabel || 'Series') : 'Movie';
 
   return `
-    <article class="release-card ${watched && mutedIfWatched ? 'is-watched-card' : ''}" data-id="${escapeHtml(rel.id)}">
+    <article class="release-card" data-id="${escapeHtml(rel.id)}">
       <div class="poster-frame" data-open-detail="${escapeHtml(rel.id)}">
         ${
           rel.posterUrl
@@ -839,7 +832,7 @@ function renderCardMarkup(rel, { mutedIfWatched = true } = {}) {
         <div class="poster-top-overlay">
           <div class="poster-platforms">${renderOttBadges(rel.offers, 2)}</div>
           <div class="poster-quick-actions">
-            <button type="button" class="icon-fab ${watched ? 'is-watched' : ''}" data-toggle-bucket="watched" data-release-id="${escapeHtml(rel.id)}" title="${watched ? 'Unmark Watched' : 'Mark Already Watched (moves to bottom)'}" aria-label="${watched ? 'Unmark Watched' : 'Mark Already Watched'}">
+            <button type="button" class="icon-fab ${watched ? 'is-watched' : ''}" data-toggle-bucket="watched" data-release-id="${escapeHtml(rel.id)}" title="${watched ? 'Remove Already Watched tag' : 'Mark Already Watched'}" aria-label="${watched ? 'Remove Already Watched tag' : 'Mark Already Watched'}">
               ${watchedIcon(watched)}
             </button>
             <button type="button" class="icon-fab" data-share-release="${escapeHtml(rel.id)}" title="Share with Friends" aria-label="Share ${escapeHtml(rel.title)}">
@@ -849,9 +842,9 @@ function renderCardMarkup(rel, { mutedIfWatched = true } = {}) {
         </div>
 
         <div class="poster-bottom-overlay">
-          <div style="display:flex;gap:5px;align-items:center;">
+          <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
             <span class="type-tag">${escapeHtml(typeLabel)}</span>
-            ${watched ? `<span class="watched-pill-badge">Watched</span>` : ''}
+            ${watched ? `<span class="watched-pill-badge">✓ Already Watched</span>` : ''}
           </div>
           ${rating ? `<span class="rating-tag">${escapeHtml(ratingLabel)}</span>` : ''}
         </div>
@@ -901,36 +894,10 @@ function renderCardMarkup(rel, { mutedIfWatched = true } = {}) {
 }
 
 function renderPosterGrid(items) {
-  if (state.list === 'watched') {
-    els.container.innerHTML = `<div class="poster-grid">${items.map((r) => renderCardMarkup(r, { mutedIfWatched: false })).join('')}</div>`;
-    return;
-  }
-
-  const unwatched = items.filter((r) => !account.has('watched', r.id));
-  const watched = items.filter((r) => account.has('watched', r.id));
-
-  let html = '';
-  if (unwatched.length > 0) {
-    html += `<div class="poster-grid">${unwatched.map((r) => renderCardMarkup(r)).join('')}</div>`;
-  }
-
-  if (watched.length > 0) {
-    html += `
-      <div class="watched-section-divider" id="watched-bottom-section">
-        <h2 class="watched-section-title">
-          ${watchedIcon(true)}
-          <span>Already Watched (${watched.length})</span>
-        </h2>
-        <span class="watched-section-hint">Moved to bottom</span>
-      </div>
-      <div class="poster-grid">${watched.map((r) => renderCardMarkup(r)).join('')}</div>
-    `;
-  }
-
-  els.container.innerHTML = html;
+  els.container.innerHTML = `<div class="poster-grid">${items.map((r) => renderCardMarkup(r)).join('')}</div>`;
 }
 
-function renderTimelineRowMarkup(rel, byMovieDate, { mutedIfWatched = true } = {}) {
+function renderTimelineRowMarkup(rel, byMovieDate) {
   const wishlisted = account.has('wishlist', rel.id);
   const liked = account.has('liked', rel.id);
   const watched = account.has('watched', rel.id);
@@ -939,7 +906,7 @@ function renderTimelineRowMarkup(rel, byMovieDate, { mutedIfWatched = true } = {
   const timeColText = byMovieDate ? `OTT ${rel.shortDate}` : rel.releaseTimeIST;
 
   return `
-    <article class="timeline-item ${watched && mutedIfWatched ? 'is-watched-card' : ''}" data-id="${escapeHtml(rel.id)}">
+    <article class="timeline-item" data-id="${escapeHtml(rel.id)}">
       <div class="timeline-time-col">${escapeHtml(timeColText)}</div>
       <div class="timeline-thumb" data-open-detail="${escapeHtml(rel.id)}">
         ${
@@ -952,7 +919,7 @@ function renderTimelineRowMarkup(rel, byMovieDate, { mutedIfWatched = true } = {
         <div class="timeline-top-badges">
           ${renderOttBadges(rel.offers, 3)}
           <span class="type-tag">${escapeHtml(rel.type === 'series' ? (rel.seasonLabel || 'Web Series') : 'Movie')}</span>
-          ${watched ? `<span class="watched-pill-badge">Watched</span>` : ''}
+          ${watched ? `<span class="watched-pill-badge">✓ Already Watched</span>` : ''}
           ${renderLanguagePills(rel)}
           ${rel.movieReleaseLabel ? `<span class="lang-pill">Released ${escapeHtml(rel.movieReleaseLabel)}</span>` : ''}
           ${rating ? `<span class="rating-tag">${escapeHtml(rating)}</span>` : ''}
@@ -984,12 +951,9 @@ function renderTimelineRowMarkup(rel, byMovieDate, { mutedIfWatched = true } = {
 
 function renderTimeline(items) {
   const byMovieDate = state.sort === 'release';
-  const separateWatched = state.list !== 'watched';
-  const activeItems = separateWatched ? items.filter((r) => !account.has('watched', r.id)) : items;
-  const watchedItems = separateWatched ? items.filter((r) => account.has('watched', r.id)) : [];
-
   const groups = new Map();
-  for (const rel of activeItems) {
+
+  for (const rel of items) {
     const key = byMovieDate
       ? (rel.movieReleaseDate || rel.releaseDateIST || 'Unknown')
       : (rel.releaseDateIST || 'Unknown');
@@ -1003,7 +967,7 @@ function renderTimeline(items) {
     groups.get(key).items.push(rel);
   }
 
-  let sectionsHtml = [...groups.values()]
+  const sectionsHtml = [...groups.values()]
     .sort((a, b) => b.date.localeCompare(a.date))
     .map(
       (group) => `
@@ -1013,29 +977,12 @@ function renderTimeline(items) {
             <span class="timeline-day-count">${group.items.length} ${group.items.length === 1 ? 'drop' : 'drops'}</span>
           </div>
           <div class="timeline-items">
-            ${group.items.map((r) => renderTimelineRowMarkup(r, byMovieDate, { mutedIfWatched: separateWatched })).join('')}
+            ${group.items.map((r) => renderTimelineRowMarkup(r, byMovieDate)).join('')}
           </div>
         </section>
       `
     )
     .join('');
-
-  if (watchedItems.length > 0) {
-    sectionsHtml += `
-      <section class="timeline-day-group" id="watched-bottom-section">
-        <div class="watched-section-divider" style="margin:8px 0 4px;">
-          <h2 class="watched-section-title">
-            ${watchedIcon(true)}
-            <span>Already Watched (${watchedItems.length})</span>
-          </h2>
-          <span class="watched-section-hint">Moved to bottom</span>
-        </div>
-        <div class="timeline-items">
-          ${watchedItems.map((r) => renderTimelineRowMarkup(r, byMovieDate)).join('')}
-        </div>
-      </section>
-    `;
-  }
 
   els.container.innerHTML = `<div class="timeline-list">${sectionsHtml}</div>`;
 }
@@ -1110,7 +1057,7 @@ function renderAll() {
     const emptyDescs = {
       wishlist: 'Tap Wishlist on any movie or web series card to save it here.',
       liked: 'Tap Like on any movie or web series you enjoyed to track your favorites.',
-      watched: 'Tap Watched on titles you have already seen — they automatically move to the bottom of your feed.',
+      watched: 'Tap Watched on titles you have already seen to tag them as Already Watched and track them here.',
       all: isEtvOnly
         ? 'ETV Win is not yet indexed in JustWatch India\'s zero-key catalog. Add your optional free TMDB API key in Settings to enable live ETV Win discovery, or open ETV Win directly.'
         : 'Only movies & series released in the last 2 years and launched on OTT are shown. Try expanding the OTT drop window to 30 days or resetting active filters.'
