@@ -1,4 +1,4 @@
-import { JW_SHORT_NAMES, JW_ALIAS_MAP, REGIONAL_JW_SHORT_NAMES, PLATFORM_BY_ID, buildDirectLinks } from '../config/platforms.js';
+import { JW_SHORT_NAMES, JW_ALIAS_MAP, PLATFORM_BY_ID, buildDirectLinks } from '../config/platforms.js';
 import { deriveGenreTags } from '../config/genres.js';
 import { getRecentISTDates } from '../utils/ist.js';
 
@@ -11,92 +11,15 @@ const NEW_TITLES_BY_DATE_QUERY = `
     $language: Language!
     $date: Date!
     $first: Int!
+    $after: String
     $filter: TitleFilter
   ) {
-    newTitles(country: $country, date: $date, first: $first, filter: $filter) {
+    newTitles(country: $country, date: $date, first: $first, after: $after, filter: $filter) {
       totalCount
-      edges {
-        node {
-          __typename
-          id
-          objectId
-          objectType
-          ... on Season {
-            show {
-              id
-              objectId
-              content(country: $country, language: $language) {
-                title
-                originalTitle
-                fullPath
-                shortDescription
-                originalReleaseYear
-                originalReleaseDate
-                posterUrl
-                backdrops { backdropUrl }
-                genres { shortName translation(language: $language) }
-                scoring { imdbScore imdbVotes tmdbScore tmdbPopularity }
-                externalIds { imdbId tmdbId }
-                ageCertification
-                productionCountries
-                clips { provider externalId name }
-              }
-            }
-          }
-          content(country: $country, language: $language) {
-            title
-            fullPath
-            shortDescription
-            originalReleaseYear
-            originalReleaseDate
-            runtime
-            posterUrl
-            backdrops { backdropUrl }
-            genres { shortName translation(language: $language) }
-            scoring { imdbScore imdbVotes tmdbScore tmdbPopularity }
-            externalIds { imdbId tmdbId }
-            isReleased
-            ... on MovieContent {
-              originalTitle
-              ageCertification
-              productionCountries
-              clips { provider externalId name }
-              credits { role name }
-            }
-            ... on SeasonContent {
-              seasonNumber
-              credits { role name }
-            }
-          }
-          offers(country: $country, platform: WEB) {
-            monetizationType
-            presentationType
-            standardWebURL
-            deeplinkAndroid: deeplinkURL(platform: ANDROID)
-            deeplinkIos: deeplinkURL(platform: IOS)
-            audioLanguages
-            subtitleLanguages
-            package {
-              packageId
-              clearName
-              shortName
-            }
-          }
-        }
+      pageInfo {
+        hasNextPage
+        endCursor
       }
-    }
-  }
-`;
-
-const REGIONAL_RECENT_QUERY = `
-  query StreamDropRegionalRecent(
-    $country: Country!
-    $language: Language!
-    $first: Int!
-    $filter: TitleFilter
-  ) {
-    newTitles(country: $country, first: $first, filter: $filter) {
-      totalCount
       edges {
         node {
           __typename
@@ -389,8 +312,45 @@ function normalizeNode(node, dropDateIST, orderIndex) {
   };
 }
 
+async function fetchDropsForDate(date, filter) {
+  const firstPage = await queryJustWatch(NEW_TITLES_BY_DATE_QUERY, {
+    country: 'IN',
+    language: 'en',
+    date,
+    first: 100,
+    after: null,
+    filter
+  });
+
+  const conn = firstPage?.newTitles;
+  const edges = [...(conn?.edges || [])];
+
+  // If a very busy release day has >100 drops, fetch page 2 using the exact same verified date
+  if (conn?.pageInfo?.hasNextPage && conn?.pageInfo?.endCursor) {
+    try {
+      const secondPage = await queryJustWatch(NEW_TITLES_BY_DATE_QUERY, {
+        country: 'IN',
+        language: 'en',
+        date,
+        first: 100,
+        after: conn.pageInfo.endCursor,
+        filter
+      });
+      if (secondPage?.newTitles?.edges?.length) {
+        edges.push(...secondPage.newTitles.edges);
+      }
+    } catch {
+      // Keep page 1 results if page 2 times out
+    }
+  }
+
+  return { date, edges };
+}
+
 /**
- * Fetches live daily India OTT releases from JustWatch GraphQL by IST calendar date.
+ * Fetches live daily India OTT releases strictly by exact IST calendar date.
+ * Never fabricates or backfills dates from undated catalog queries, so every
+ * title in the selected N-day window actually launched on OTT on that date.
  */
 export async function fetchJustWatchDailyReleases({ days = 14 } = {}) {
   const dates = getRecentISTDates(days);
@@ -399,22 +359,14 @@ export async function fetchJustWatchDailyReleases({ days = 14 } = {}) {
     monetizationTypes: ['FLATRATE', 'FREE', 'ADS']
   };
 
-  // Batch requests (concurrency = 7) with first=100 so busy days (60-95 drops) never truncate titles
+  // Batch requests (concurrency = 7) with first=100 (+ page 2 when needed)
   const byDateResults = [];
   const batchSize = 7;
 
   for (let i = 0; i < dates.length; i += batchSize) {
     const batch = dates.slice(i, i + batchSize);
     const settled = await Promise.allSettled(
-      batch.map((date) =>
-        queryJustWatch(NEW_TITLES_BY_DATE_QUERY, {
-          country: 'IN',
-          language: 'en',
-          date,
-          first: 100,
-          filter
-        }).then((data) => ({ date, edges: data?.newTitles?.edges || [] }))
-      )
+      batch.map((date) => fetchDropsForDate(date, filter))
     );
 
     for (const res of settled) {
@@ -424,47 +376,9 @@ export async function fetchJustWatchDailyReleases({ days = 14 } = {}) {
     }
   }
 
-  // Also fetch regional & anime OTT supplements in parallel so Aha, Sun NXT, ZEE5, SonyLIV, Apple TV+ & Crunchyroll stay richly represented
-  let regionalEdges = [];
-  const regionalBatches = await Promise.allSettled([
-    queryJustWatch(REGIONAL_RECENT_QUERY, {
-      country: 'IN',
-      language: 'en',
-      first: 30,
-      filter: {
-        packages: ['zee', 'snl', 'atp'],
-        monetizationTypes: ['FLATRATE', 'FREE', 'ADS']
-      }
-    }, 6500),
-    queryJustWatch(REGIONAL_RECENT_QUERY, {
-      country: 'IN',
-      language: 'en',
-      first: 30,
-      filter: {
-        packages: ['aha', 'snx'],
-        monetizationTypes: ['FLATRATE', 'FREE', 'ADS']
-      }
-    }, 6500),
-    queryJustWatch(REGIONAL_RECENT_QUERY, {
-      country: 'IN',
-      language: 'en',
-      first: 35,
-      filter: {
-        packages: ['cru'],
-        monetizationTypes: ['FLATRATE', 'FREE', 'ADS']
-      }
-    }, 6500)
-  ]);
-
-  for (const r of regionalBatches) {
-    if (r.status === 'fulfilled' && r.value?.newTitles?.edges) {
-      regionalEdges.push(...r.value.newTitles.edges);
-    }
-  }
-
   const deduped = new Map();
 
-  // Process newest date first so deduplication preserves the newest IST drop date
+  // Process newest date first so deduplication preserves the newest verified IST drop date
   for (const { date, edges } of byDateResults) {
     edges.forEach((edge, idx) => {
       const item = normalizeNode(edge?.node, date, idx);
@@ -474,24 +388,6 @@ export async function fetchJustWatchDailyReleases({ days = 14 } = {}) {
       }
     });
   }
-
-  // Merge regional supplement entries not already in the daily feed
-  const oldestDateInWindow = dates[dates.length - 1];
-  regionalEdges.forEach((edge, idx) => {
-    const node = edge?.node;
-    if (!node) return;
-    const rawDate = node?.content?.originalReleaseDate;
-    const fallbackDate =
-      rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) && rawDate <= dates[0] && rawDate >= oldestDateInWindow
-        ? rawDate
-        : dates[Math.min(dates.length - 1, Math.floor(idx / 5) + 1)];
-
-    const item = normalizeNode(node, fallbackDate, 30 + idx);
-    if (!item) return;
-    if (!deduped.has(item.id)) {
-      deduped.set(item.id, item);
-    }
-  });
 
   return [...deduped.values()];
 }

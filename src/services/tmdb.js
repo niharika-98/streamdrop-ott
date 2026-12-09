@@ -67,7 +67,7 @@ export async function enrichWithTmdb(items, apiKey, days = 14) {
   const cleanKey = (apiKey || '').trim();
   if (!cleanKey) return { items, tmdbActive: false, tmdbAddedCount: 0 };
 
-  const recentDates = getRecentISTDates(Math.max(days, 21));
+  const recentDates = getRecentISTDates(days);
   const minDate = recentDates[recentDates.length - 1];
   const maxDate = getISTDateString();
 
@@ -90,7 +90,9 @@ export async function enrichWithTmdb(items, apiKey, days = 14) {
             watch_region: 'IN',
             with_watch_providers: prov.tmdbId,
             sort_by: mediaType === 'movie' ? 'primary_release_date.desc' : 'first_air_date.desc',
+            'primary_release_date.gte': mediaType === 'movie' ? minDate : undefined,
             'primary_release_date.lte': mediaType === 'movie' ? maxDate : undefined,
+            'first_air_date.gte': mediaType === 'tv' ? minDate : undefined,
             'first_air_date.lte': mediaType === 'tv' ? maxDate : undefined,
             page: 1
           }, 4500);
@@ -104,8 +106,9 @@ export async function enrichWithTmdb(items, apiKey, days = 14) {
 
             const title = r.title || r.name;
             if (!title) continue;
-            const rawDate = r.release_date || r.first_air_date || maxDate;
-            const dropDate = rawDate >= minDate && rawDate <= maxDate ? rawDate : maxDate;
+            const rawDate = r.release_date || r.first_air_date || '';
+            if (!rawDate || rawDate < minDate || rawDate > maxDate) continue;
+            const dropDate = rawDate;
 
             const links = buildDirectLinks({
               platformId: prov.platformId,
