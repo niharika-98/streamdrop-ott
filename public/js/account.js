@@ -86,30 +86,27 @@ export function createAccountManager({ onChange, showToast }) {
     if (session?.user?.email) {
       const accounts = readJson(KEYS.LOCAL_ACCOUNTS, {});
       const acc = accounts[session.user.email];
-      library = acc?.library ? sanitizeLibrary(acc.library) : loadGuestLibrary();
+      library = acc?.library ? sanitizeLibrary(acc.library) : emptyLibrary();
     } else {
-      library = loadGuestLibrary();
+      library = emptyLibrary();
     }
   }
 
   function persistLocalLibrary() {
-    if (session?.user?.email) {
-      const accounts = readJson(KEYS.LOCAL_ACCOUNTS, {});
-      const prev = accounts[session.user.email] || {
-        email: session.user.email,
-        name: session.user.name,
-        pwHash: ''
-      };
-      accounts[session.user.email] = {
-        ...prev,
-        name: session.user.name,
-        library,
-        updatedAt: new Date().toISOString()
-      };
-      writeJson(KEYS.LOCAL_ACCOUNTS, accounts);
-    } else {
-      writeJson(KEYS.GUEST_LIBRARY, library);
-    }
+    if (!session?.user?.email) return;
+    const accounts = readJson(KEYS.LOCAL_ACCOUNTS, {});
+    const prev = accounts[session.user.email] || {
+      email: session.user.email,
+      name: session.user.name,
+      pwHash: ''
+    };
+    accounts[session.user.email] = {
+      ...prev,
+      name: session.user.name,
+      library,
+      updatedAt: new Date().toISOString()
+    };
+    writeJson(KEYS.LOCAL_ACCOUNTS, accounts);
   }
 
   function scheduleCloudSync() {
@@ -167,7 +164,7 @@ export function createAccountManager({ onChange, showToast }) {
       throw new Error('Password must be at least 4 characters.');
     }
 
-    const guestLib = loadGuestLibrary();
+    const initialLib = emptyLibrary();
     const res = await fetch(apiUrl('/api/auth/signup'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -176,7 +173,7 @@ export function createAccountManager({ onChange, showToast }) {
         name: cleanName,
         email: cleanEmail,
         password,
-        library: guestLib
+        library: initialLib
       })
     });
     const data = await res.json().catch(() => ({}));
@@ -190,7 +187,7 @@ export function createAccountManager({ onChange, showToast }) {
     }
 
     const pwHash = await sha256Hex(`${cleanEmail}:${password}`);
-    const mergedLib = mergeLibraries(guestLib, data.library);
+    const mergedLib = sanitizeLibrary(data.library || initialLib);
     accounts[cleanEmail] = {
       email: cleanEmail,
       name: data.user?.name || cleanName,
@@ -239,16 +236,17 @@ export function createAccountManager({ onChange, showToast }) {
       throw new Error(data.error || 'Invalid email or password.');
     }
 
-    // In device-sync (stateless Vercel without KV), verify against local password hash if account exists on device
-    if (data.syncMode === 'device-sync' && localAcc?.pwHash && localAcc.pwHash !== pwHash) {
-      throw new Error('Incorrect password for this account.');
+    // In device-sync (stateless Vercel without KV), validate account existence & password hash locally
+    if (data.syncMode === 'device-sync') {
+      if (!localAcc) {
+        throw new Error('No account found for this email. Switch to Create Account to sign up.');
+      }
+      if (localAcc.pwHash && localAcc.pwHash !== pwHash) {
+        throw new Error('Incorrect password for this account.');
+      }
     }
 
-    const guestLib = loadGuestLibrary();
-    const mergedLib = mergeLibraries(
-      mergeLibraries(guestLib, localAcc?.library),
-      data.library
-    );
+    const mergedLib = mergeLibraries(localAcc?.library, data.library);
 
     const displayName = data.user?.name || localAcc?.name || cleanEmail.split('@')[0];
     accounts[cleanEmail] = {
@@ -283,6 +281,7 @@ export function createAccountManager({ onChange, showToast }) {
   }
 
   function toggleItem(bucket, release) {
+    if (!session?.user?.email) return false;
     if (!release || !['wishlist', 'liked', 'watched'].includes(bucket)) return false;
     const exists = Boolean(library[bucket][release.id]);
     if (exists) {

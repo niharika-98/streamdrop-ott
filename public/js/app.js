@@ -37,7 +37,9 @@ const state = {
   openTitleId: null,
   // Persisted client data
   tmdbKey: localStorage.getItem(STORAGE_KEYS.TMDB_KEY) || '',
-  authTab: 'login' // 'login' | 'signup'
+  authTab: 'login', // 'login' | 'signup'
+  authPromptMessage: '',
+  pendingAction: null
 };
 
 // DOM References
@@ -213,8 +215,40 @@ function updateMobileTabHighlight() {
   }
 }
 
+function requireLoginFor(action, promptMessage) {
+  if (account.getUser()) return true;
+  state.pendingAction = action || null;
+  openAccountModal('login', promptMessage || 'Sign in or create an account to save your Wishlist, Likes, and Already Watched titles.');
+  return false;
+}
+
+function runPendingActionAfterAuth() {
+  const pending = state.pendingAction;
+  state.pendingAction = null;
+  state.authPromptMessage = '';
+  if (!pending) return;
+
+  if (pending.type === 'bucket' && pending.bucket && pending.release) {
+    handleToggleBucket(pending.bucket, pending.release);
+  } else if (pending.type === 'list' && pending.list) {
+    state.list = pending.list;
+    applyControlsFromState();
+    syncStateToURL();
+    renderAll();
+  }
+}
+
 function handleToggleBucket(bucket, release) {
   if (!release) return;
+  const actionPrompts = {
+    wishlist: `Sign in or create an account to add "${release.title}" to your Wishlist.`,
+    liked: `Sign in or create an account to like "${release.title}".`,
+    watched: `Sign in or create an account to mark "${release.title}" as Already Watched.`
+  };
+  if (!requireLoginFor({ type: 'bucket', bucket, release }, actionPrompts[bucket])) {
+    return;
+  }
+
   const added = account.toggleItem(bucket, release);
   const labels = {
     wishlist: added ? `Added "${release.title}" to Wishlist` : `Removed "${release.title}" from Wishlist`,
@@ -226,14 +260,23 @@ function handleToggleBucket(bucket, release) {
   showToast(labels[bucket]);
 }
 
-function openAccountModal(defaultTab = 'login') {
+function openAccountModal(defaultTab = 'login', promptMessage = '') {
   state.authTab = defaultTab;
+  state.authPromptMessage = promptMessage || '';
   renderAccountModal();
   els.accountModal.hidden = false;
+  setTimeout(() => {
+    const focusEl = document.getElementById(
+      state.authTab === 'signup' ? 'auth-name-input' : 'auth-email-input'
+    );
+    focusEl?.focus();
+  }, 40);
 }
 
 function closeAccountModal() {
   els.accountModal.hidden = true;
+  state.authPromptMessage = '';
+  state.pendingAction = null;
 }
 
 function renderAccountModal() {
@@ -329,6 +372,10 @@ function renderAccountModal() {
     });
 
     document.getElementById('account-logout-btn')?.addEventListener('click', () => {
+      if (state.list !== 'all') {
+        state.list = 'all';
+        syncStateToURL();
+      }
       account.logout();
       renderAccountModal();
     });
@@ -336,6 +383,8 @@ function renderAccountModal() {
   }
 
   // Logged-out Login / Create Account UI
+  const defaultNote =
+    'Sign in or create a free account to save your personal <strong>Wishlist</strong>, <strong>Likes</strong>, and <strong>Already Watched</strong> tags.';
   els.accountModalHeading.textContent = state.authTab === 'signup' ? 'Create StreamDrop Account' : 'Sign In to StreamDrop';
   els.accountModalBody.innerHTML = `
     <div class="auth-tabs" role="tablist">
@@ -343,8 +392,8 @@ function renderAccountModal() {
       <button type="button" class="auth-tab ${state.authTab === 'signup' ? 'is-active' : ''}" data-auth-tab="signup">Create Account</button>
     </div>
 
-    <div class="settings-note">
-      Save your <strong>Wishlist</strong>, <strong>Likes</strong>, and <strong>Already Watched</strong> titles under your profile. Any items you've already marked (${counts.wishlist} wishlist · ${counts.liked} liked · ${counts.watched} watched) merge in automatically.
+    <div class="settings-note" id="auth-prompt-note">
+      ${state.authPromptMessage ? `<strong>Login required:</strong> ${escapeHtml(state.authPromptMessage)}` : defaultNote}
     </div>
 
     <form class="auth-form" id="auth-form">
@@ -366,7 +415,7 @@ function renderAccountModal() {
       </div>
       <div class="settings-status is-err" id="auth-error-box" hidden></div>
       <button type="submit" class="primary-btn" id="auth-submit-btn" style="width:100%;height:42px;">
-        ${state.authTab === 'signup' ? 'Create Account & Save Library' : 'Sign In'}
+        ${state.authTab === 'signup' ? 'Create Account & Continue' : 'Sign In & Continue'}
       </button>
     </form>
   `;
@@ -396,12 +445,13 @@ function renderAccountModal() {
       } else {
         await account.login({ email, password });
       }
-      closeAccountModal();
+      els.accountModal.hidden = true;
+      runPendingActionAfterAuth();
     } catch (err) {
       errBox.textContent = err.message || 'Authentication failed';
       errBox.hidden = false;
       submitBtn.disabled = false;
-      submitBtn.textContent = state.authTab === 'signup' ? 'Create Account & Save Library' : 'Sign In';
+      submitBtn.textContent = state.authTab === 'signup' ? 'Create Account & Continue' : 'Sign In & Continue';
     }
   });
 }
@@ -1451,6 +1501,9 @@ function bindEvents() {
 
   // Header Wishlist shortcut
   els.watchlistBtn.addEventListener('click', () => {
+    if (state.list !== 'wishlist' && !requireLoginFor({ type: 'list', list: 'wishlist' }, 'Sign in or create an account to view your Wishlist.')) {
+      return;
+    }
     state.list = state.list === 'wishlist' ? 'all' : 'wishlist';
     updateLibraryBadges();
     syncStateToURL();
@@ -1518,7 +1571,14 @@ function bindEvents() {
   els.libraryFilter.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-list]');
     if (!btn) return;
-    state.list = btn.dataset.list;
+    const nextList = btn.dataset.list;
+    if (nextList !== 'all') {
+      const listNames = { wishlist: 'Wishlist', liked: 'Liked titles', watched: 'Already Watched list' };
+      if (!requireLoginFor({ type: 'list', list: nextList }, `Sign in or create an account to view your ${listNames[nextList] || 'personal library'}.`)) {
+        return;
+      }
+    }
+    state.list = nextList;
     applyControlsFromState();
     syncStateToURL();
     renderAll();
@@ -1569,6 +1629,9 @@ function bindEvents() {
       renderAll();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (action === 'wishlist') {
+      if (state.list !== 'wishlist' && !requireLoginFor({ type: 'list', list: 'wishlist' }, 'Sign in or create an account to view your Wishlist.')) {
+        return;
+      }
       state.list = state.list === 'wishlist' ? 'all' : 'wishlist';
       applyControlsFromState();
       syncStateToURL();
@@ -1667,6 +1730,12 @@ function bindEvents() {
 // ============================================================================
 
 readStateFromURL();
+if (state.list !== 'all' && !account.getUser()) {
+  const requestedList = state.list;
+  state.list = 'all';
+  state.pendingAction = { type: 'list', list: requestedList };
+  state.authPromptMessage = 'Sign in or create an account to view your saved Wishlist, Likes & Watched library.';
+}
 applyControlsFromState();
 bindEvents();
 setupPWA();
@@ -1674,3 +1743,6 @@ updateLiveISTClock();
 setInterval(updateLiveISTClock, 30000);
 account.hydrateFromServer();
 fetchLiveReleases({ silent: false });
+if (state.authPromptMessage && !account.getUser()) {
+  openAccountModal('login', state.authPromptMessage);
+}
