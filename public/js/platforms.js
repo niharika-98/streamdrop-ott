@@ -7,10 +7,32 @@ export const CLIENT_PLATFORMS = [
   { id: 'snl', name: 'SonyLIV', shortLabel: 'SonyLIV', color: '#F27B21', textColor: '#111114', webHome: 'https://www.sonyliv.com/' },
   { id: 'etv', name: 'ETV Win', shortLabel: 'ETV Win', color: '#D62828', textColor: '#FFFFFF', webHome: 'https://www.etvwin.com/' },
   { id: 'snx', name: 'Sun NXT', shortLabel: 'Sun NXT', color: '#F5A623', textColor: '#111114', webHome: 'https://www.sunnxt.com/' },
-  { id: 'atp', name: 'Apple TV+', shortLabel: 'Apple TV+', color: '#F5F5F7', textColor: '#111114', webHome: 'https://tv.apple.com/in' }
+  { id: 'atp', name: 'Apple TV+', shortLabel: 'Apple TV+', color: '#F5F5F7', textColor: '#111114', webHome: 'https://tv.apple.com/in' },
+  { id: 'cru', name: 'Crunchyroll', shortLabel: 'Crunchyroll', color: '#F47521', textColor: '#111114', webHome: 'https://www.crunchyroll.com/' }
 ];
 
 export const CLIENT_PLATFORM_MAP = Object.fromEntries(CLIENT_PLATFORMS.map((p) => [p.id, p]));
+
+export const CLIENT_GENRES = [
+  { id: 'anime', label: 'Anime' },
+  { id: 'romcom', label: 'Rom-Com' },
+  { id: 'action', label: 'Action' },
+  { id: 'thriller', label: 'Thriller' },
+  { id: 'comedy', label: 'Comedy' },
+  { id: 'romance', label: 'Romance' },
+  { id: 'drama', label: 'Drama' },
+  { id: 'scifi', label: 'Sci-Fi' },
+  { id: 'fantasy', label: 'Fantasy' },
+  { id: 'crime', label: 'Crime' },
+  { id: 'horror', label: 'Horror' },
+  { id: 'animation', label: 'Animation' },
+  { id: 'family', label: 'Family' },
+  { id: 'documentary', label: 'Documentary' },
+  { id: 'reality', label: 'Reality' },
+  { id: 'sports', label: 'Sports & Music' }
+];
+
+export const CLIENT_GENRE_MAP = Object.fromEntries(CLIENT_GENRES.map((g) => [g.id, g]));
 
 export const LANGUAGE_LABELS = {
   te: 'Telugu',

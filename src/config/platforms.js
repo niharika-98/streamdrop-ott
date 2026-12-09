@@ -124,12 +124,26 @@ export const PLATFORMS = [
     iosScheme: 'videos://',
     webHome: 'https://tv.apple.com/in',
     searchUrl: (q) => `https://tv.apple.com/in/search?term=${encodeURIComponent(q)}`
+  },
+  {
+    id: 'cru',
+    name: 'Crunchyroll',
+    shortLabel: 'Crunchyroll',
+    jwShortName: 'cru',
+    jwPackageId: 283,
+    tmdbProviderId: 283,
+    color: '#F47521',
+    textColor: '#111114',
+    androidPackage: 'com.crunchyroll.crunchyroid',
+    iosScheme: 'crunchyroll://',
+    webHome: 'https://www.crunchyroll.com/',
+    searchUrl: (q) => `https://www.crunchyroll.com/search?q=${encodeURIComponent(q)}`
   }
 ];
 
 export const PLATFORM_BY_ID = Object.fromEntries(PLATFORMS.map((p) => [p.id, p]));
 export const JW_SHORT_NAMES = PLATFORMS.map((p) => p.jwShortName).filter(Boolean);
-export const REGIONAL_JW_SHORT_NAMES = ['aha', 'snx', 'zee', 'snl', 'atp'];
+export const REGIONAL_JW_SHORT_NAMES = ['aha', 'snx', 'zee', 'snl', 'atp', 'cru'];
 
 // Map extra JustWatch channel variants back to primary India OTT platform where appropriate
 export const JW_ALIAS_MAP = {
@@ -143,7 +157,9 @@ export const JW_ALIAS_MAP = {
   snl: 'snl',
   sol: 'snl',
   snx: 'snx',
-  atp: 'atp'
+  atp: 'atp',
+  cru: 'cru',
+  cra: 'cru'
 };
 
 /**
@@ -215,6 +231,11 @@ export function buildDirectLinks({ platformId, webUrl, deeplinkAndroid, deeplink
       case 'atp': {
         appUri = `videos://${hostAndPath}`;
         iosUri = exactWebUrl; // Universal Link opens Apple TV app natively on iOS/macOS
+        break;
+      }
+      case 'cru': {
+        appUri = `crunchyroll://${parsed.pathname.replace(/^\/+/, '')}${parsed.search}`;
+        iosUri = iosUri && !iosUri.startsWith('http') ? iosUri : appUri;
         break;
       }
       default: {

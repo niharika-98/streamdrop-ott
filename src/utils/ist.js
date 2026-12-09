@@ -14,7 +14,8 @@ const PLATFORM_IST_DROP_TIMES = {
   snl: { global: { hour: 0, minute: 0 }, indian: { hour: 0, minute: 0 } },
   etv: { global: { hour: 0, minute: 0 }, indian: { hour: 0, minute: 0 } },
   snx: { global: { hour: 0, minute: 0 }, indian: { hour: 0, minute: 0 } },
-  atp: { global: { hour: 5, minute: 30 }, indian: { hour: 5, minute: 30 } }
+  atp: { global: { hour: 5, minute: 30 }, indian: { hour: 5, minute: 30 } },
+  cru: { global: { hour: 21, minute: 30 }, indian: { hour: 21, minute: 30 } }
 };
 
 export function nowInIST(baseDate = new Date()) {

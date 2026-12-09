@@ -2149,3 +2149,55 @@ a {
   flex-direction: column;
   gap: 8px;
 }
+
+/* Genre Filter Rail */
+.genre-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.genre-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.genre-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+
+.genre-chip:hover {
+  background: var(--bg-elevated);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+.genre-chip.is-active {
+  background: rgba(232, 168, 56, 0.18);
+  border-color: rgba(232, 168, 56, 0.58);
+  color: #f9d483;
+}
+
+.genre-pill-tag {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(232, 168, 56, 0.12);
+  color: #f2c978;
+}

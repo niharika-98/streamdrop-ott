@@ -1,4 +1,5 @@
 import { JW_SHORT_NAMES, JW_ALIAS_MAP, REGIONAL_JW_SHORT_NAMES, PLATFORM_BY_ID, buildDirectLinks } from '../config/platforms.js';
+import { deriveGenreTags } from '../config/genres.js';
 import { getRecentISTDates } from '../utils/ist.js';
 
 const JUSTWATCH_ENDPOINT = 'https://apis.justwatch.com/graphql';
@@ -342,6 +343,15 @@ function normalizeNode(node, dropDateIST, orderIndex) {
   const fullPath = content.fullPath || showContent?.fullPath || null;
   const releaseYear = content.originalReleaseYear || showContent?.originalReleaseYear || null;
   const originalReleaseDate = content.originalReleaseDate || showContent?.originalReleaseDate || null;
+  const synopsis = content.shortDescription || showContent?.shortDescription || '';
+  const genreTags = deriveGenreTags({
+    genres,
+    offers,
+    productionCountries,
+    audioLanguages,
+    title: baseTitle,
+    synopsis
+  });
 
   return {
     id: `jw-${node.id}`,
@@ -351,7 +361,7 @@ function normalizeNode(node, dropDateIST, orderIndex) {
     seasonLabel,
     displayTitle,
     originalTitle,
-    synopsis: content.shortDescription || showContent?.shortDescription || '',
+    synopsis,
     releaseYear,
     originalReleaseDate,
     runtimeMinutes: content.runtime || null,
@@ -359,6 +369,7 @@ function normalizeNode(node, dropDateIST, orderIndex) {
     posterUrl,
     backdropUrl,
     genres,
+    genreTags,
     imdbScore: scoring?.imdbScore ? Number(Number(scoring.imdbScore).toFixed(1)) : null,
     imdbVotes: scoring?.imdbVotes || null,
     tmdbScore: scoring?.tmdbScore ? Number(Number(scoring.tmdbScore).toFixed(1)) : null,
@@ -413,7 +424,7 @@ export async function fetchJustWatchDailyReleases({ days = 14 } = {}) {
     }
   }
 
-  // Also fetch regional India OTT supplements in parallel so Aha, Sun NXT, ZEE5, SonyLIV & Apple TV+ stay richly represented
+  // Also fetch regional & anime OTT supplements in parallel so Aha, Sun NXT, ZEE5, SonyLIV, Apple TV+ & Crunchyroll stay richly represented
   let regionalEdges = [];
   const regionalBatches = await Promise.allSettled([
     queryJustWatch(REGIONAL_RECENT_QUERY, {
@@ -431,6 +442,15 @@ export async function fetchJustWatchDailyReleases({ days = 14 } = {}) {
       first: 30,
       filter: {
         packages: ['aha', 'snx'],
+        monetizationTypes: ['FLATRATE', 'FREE', 'ADS']
+      }
+    }, 6500),
+    queryJustWatch(REGIONAL_RECENT_QUERY, {
+      country: 'IN',
+      language: 'en',
+      first: 35,
+      filter: {
+        packages: ['cru'],
         monetizationTypes: ['FLATRATE', 'FREE', 'ADS']
       }
     }, 6500)
@@ -692,6 +712,16 @@ export async function searchJustWatchIndia(searchQuery, { limit = 24 } = {}) {
 
     const langInfo = inferSearchLanguages(content, audioLanguages);
     const fullPath = content.fullPath || null;
+    const productionCountries = (content.productionCountries || []).map((c) => String(c).toUpperCase());
+    const synopsis = content.shortDescription || '';
+    const genreTags = deriveGenreTags({
+      genres,
+      offers,
+      productionCountries,
+      audioLanguages,
+      title: content.title,
+      synopsis
+    });
 
     results.push({
       id: `jw-${node.id}`,
@@ -702,7 +732,7 @@ export async function searchJustWatchIndia(searchQuery, { limit = 24 } = {}) {
       seasonLabel: isSeries ? 'Web Series' : null,
       displayTitle: content.title,
       originalTitle: content.originalTitle || content.title,
-      synopsis: content.shortDescription || '',
+      synopsis,
       releaseYear,
       originalReleaseDate: content.originalReleaseDate || null,
       movieReleaseDate: exactDate,
@@ -713,6 +743,7 @@ export async function searchJustWatchIndia(searchQuery, { limit = 24 } = {}) {
       posterUrl,
       backdropUrl,
       genres,
+      genreTags,
       imdbScore,
       imdbVotes,
       tmdbScore,
@@ -721,7 +752,7 @@ export async function searchJustWatchIndia(searchQuery, { limit = 24 } = {}) {
       cast,
       directors,
       trailerUrl: ytClip ? `https://www.youtube.com/watch?v=${ytClip.externalId}` : null,
-      productionCountries: (content.productionCountries || []).map((c) => String(c).toUpperCase()),
+      productionCountries,
       audioLanguages,
       subtitleLanguages,
       offers,

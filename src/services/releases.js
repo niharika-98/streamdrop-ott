@@ -1,4 +1,5 @@
 import { PLATFORMS } from '../config/platforms.js';
+import { GENRE_CATALOG, deriveGenreTags } from '../config/genres.js';
 import { buildISTDropMeta, formatISTNow, getISTDateString, nowInIST } from '../utils/ist.js';
 import { fetchJustWatchDailyReleases } from './justwatch.js';
 import { enrichWithTmdb } from './tmdb.js';
@@ -88,7 +89,6 @@ function evaluateReleaseRecency(item, cutoffDateIST, todayIST) {
     const cutoffYear = Number(cutoffDateIST.slice(0, 4));
     const todayYear = Number(todayIST.slice(0, 4));
     if (year < cutoffYear || year > todayYear) return null;
-    // Approximate mid-year for exact cutoff check when exact date is absent
     const approxDate = year === todayYear ? item.dropDateIST || todayIST : `${year}-07-01`;
     if (approxDate < cutoffDateIST) return null;
 
@@ -99,14 +99,14 @@ function evaluateReleaseRecency(item, cutoffDateIST, todayIST) {
     };
   }
 
-  // No release date/year at all — exclude to guarantee strict 2-year accuracy
   return null;
 }
 
 /**
  * Classifies each drop into Telugu (te), English (en), and/or Hindi (hi)
  * using Unicode script, JustWatch audio tracks, TMDB original_language,
- * Netflix India pan-India audio awareness, platform affinity, and production countries.
+ * Crunchyroll Anime English sub/dub support, Netflix India pan-India audio awareness,
+ * platform affinity, and production countries.
  */
 function classifyLanguages(item) {
   const matched = new Set();
@@ -152,10 +152,14 @@ function classifyLanguages(item) {
     if (!primary) primary = 'hi';
   }
 
-  // 5. Netflix India Pan-India handling:
+  // 5. Crunchyroll & Anime India support (English Sub/Dub always available on Crunchyroll India, plus TE/HI dubs)
+  if (platforms.includes('cru')) {
+    matched.add('en');
+    if (!primary) primary = 'en';
+  }
+
+  // 6. Netflix India Pan-India handling:
   // JustWatch returns empty audioLanguages[] for ALL Netflix titles.
-  // Recent Indian theatrical drops on Netflix India (including Tamil/Malayalam/Kannada originals like "Scene")
-  // launch with pan-India Telugu & Hindi audio dubs, so keep them visible instead of dropping them.
   const isNetflixWithoutAudio = platforms.includes('nfx') && audio.length === 0;
   const isSouthIndianScript = SOUTH_INDIAN_SCRIPTS.some((re) => re.test(item.originalTitle || ''));
 
@@ -173,7 +177,7 @@ function classifyLanguages(item) {
     }
   }
 
-  // 6. Platform & production country heuristics when audioLanguages is empty
+  // 7. Platform & production country heuristics when audioLanguages is empty
   const hasForeignNonTargetScript = NON_TARGET_SCRIPTS.some((re) => re.test(item.originalTitle || ''));
   const hasNonTargetRegionalCue = NON_TARGET_TITLE_CUES.test(titleText);
 
@@ -300,10 +304,14 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '', sort = 
     });
 
     const { _orderIndex, dropDateIST, tmdbOriginalLanguage, ...cleanItem } = item;
+    const genreTags = Array.isArray(cleanItem.genreTags) && cleanItem.genreTags.length > 0
+      ? cleanItem.genreTags
+      : deriveGenreTags(cleanItem);
     const fameScore = computeFameRatingScore(cleanItem);
 
     releases.push({
       ...cleanItem,
+      genreTags,
       ...recency,
       ...langInfo,
       ...istMeta,
@@ -337,6 +345,7 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '', sort = 
 
   // Compute summary stats
   const platformCounts = Object.fromEntries(PLATFORMS.map((p) => [p.id, 0]));
+  const genreCounts = Object.fromEntries(GENRE_CATALOG.map((g) => [g.id, 0]));
   const languageCounts = { te: 0, en: 0, hi: 0 };
   const typeCounts = { movie: 0, series: 0 };
   let todayCount = 0;
@@ -348,6 +357,9 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '', sort = 
 
     for (const lang of rel.languages) {
       if (languageCounts[lang] !== undefined) languageCounts[lang]++;
+    }
+    for (const gt of rel.genreTags || []) {
+      if (genreCounts[gt] !== undefined) genreCounts[gt]++;
     }
     const seenPlats = new Set();
     for (const offer of rel.offers) {
@@ -381,10 +393,12 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '', sort = 
     latestDropCount,
     counts: {
       platforms: platformCounts,
+      genres: genreCounts,
       languages: languageCounts,
       types: typeCounts
     },
     platforms: PLATFORMS.map(({ searchUrl, ...p }) => p),
+    genresCatalog: GENRE_CATALOG,
     releases
   };
 }

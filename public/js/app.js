@@ -1,6 +1,8 @@
 import {
   CLIENT_PLATFORMS,
   CLIENT_PLATFORM_MAP,
+  CLIENT_GENRES,
+  CLIENT_GENRE_MAP,
   LANGUAGE_LABELS,
   launchOttOffer,
   triggerNativeAppUri
@@ -28,6 +30,7 @@ const state = {
   view: 'grid', // 'grid' | 'timeline'
   lang: 'all', // 'all' | 'te' | 'en' | 'hi'
   platforms: new Set(), // empty = all platforms
+  genres: new Set(), // empty = all genres (supports anime, romcom, action, etc.)
   type: 'all', // 'all' | 'movie' | 'series'
   list: 'all', // 'all' | 'wishlist' | 'liked' | 'watched'
   sort: 'famous', // 'famous' | 'release' | 'ott'
@@ -74,6 +77,7 @@ const els = {
   statLatestLabel: document.getElementById('stat-latest-label'),
 
   platformRail: document.getElementById('platform-rail'),
+  genreRail: document.getElementById('genre-rail'),
   langFilter: document.getElementById('lang-filter'),
   typeFilter: document.getElementById('type-filter'),
   libraryFilter: document.getElementById('library-filter'),
@@ -485,6 +489,15 @@ function readStateFromURL() {
     }
   }
 
+  state.genres = new Set();
+  const genreParam = params.get('genre');
+  if (genreParam && genreParam !== 'all') {
+    for (const g of genreParam.split(',')) {
+      const clean = g.trim().toLowerCase();
+      if (CLIENT_GENRE_MAP[clean]) state.genres.add(clean);
+    }
+  }
+
   const type = params.get('type');
   state.type = ['movie', 'series'].includes(type) ? type : 'all';
 
@@ -522,6 +535,7 @@ function syncStateToURL() {
   if (state.view !== 'grid') params.set('view', state.view);
   if (state.lang !== 'all') params.set('lang', state.lang);
   if (state.platforms.size > 0) params.set('platform', [...state.platforms].join(','));
+  if (state.genres.size > 0) params.set('genre', [...state.genres].join(','));
   if (state.type !== 'all') params.set('type', state.type);
   if (state.list !== 'all') params.set('list', state.list);
   if (state.sort !== 'famous') params.set('sort', state.sort);
@@ -571,10 +585,13 @@ function getCurrentFilterSummary() {
   if (state.platforms.size > 0) {
     parts.push([...state.platforms].map((id) => CLIENT_PLATFORM_MAP[id]?.name || id).join(' + '));
   } else {
-    parts.push('All 9 India OTTs');
+    parts.push('All 10 India OTTs');
+  }
+  if (state.genres.size > 0) {
+    parts.push([...state.genres].map((id) => CLIENT_GENRE_MAP[id]?.label || id).join(' + '));
   }
   if (state.lang !== 'all') parts.push(LANGUAGE_LABELS[state.lang]);
-  else parts.push('Telugu · English · Hindi');
+  else parts.push('TE · EN · HI · Anime');
   if (state.type === 'movie') parts.push('Movies');
   if (state.type === 'series') parts.push('Web Series');
   if (state.sort === 'release') parts.push('By Release Date');
@@ -801,6 +818,15 @@ function matchesSearchRelevance(item, qLower) {
   return 0;
 }
 
+function matchesGenreFilter(rel) {
+  if (state.genres.size === 0) return true;
+  const tags = rel.genreTags || [];
+  for (const g of state.genres) {
+    if (tags.includes(g)) return true;
+  }
+  return false;
+}
+
 function getFilteredReleases() {
   const base = getBaseDataset();
   const qLower = state.q.toLowerCase();
@@ -811,6 +837,7 @@ function getFilteredReleases() {
       const hasPlat = (rel.offers || []).some((o) => state.platforms.has(o.platformId));
       if (!hasPlat) return false;
     }
+    if (!matchesGenreFilter(rel)) return false;
     if (state.lang !== 'all') {
       if (!(rel.languages || []).includes(state.lang)) return false;
     }
@@ -823,6 +850,7 @@ function getFilteredReleases() {
         rel.originalTitle,
         rel.synopsis,
         ...(rel.genres || []),
+        ...(rel.genreTags || []),
         ...(rel.cast || []),
         ...(rel.offers || []).map((o) => o.platformName)
       ]
@@ -853,6 +881,7 @@ function getFilteredReleases() {
       const hasPlat = (rel.offers || []).some((o) => state.platforms.has(o.platformId));
       if (!hasPlat) continue;
     }
+    if (!matchesGenreFilter(rel)) continue;
     if (state.type !== 'all' && rel.type !== state.type) continue;
 
     const tyKey = `${(rel.title || '').toLowerCase()}::${rel.releaseYear || ''}`;
@@ -879,6 +908,7 @@ function renderPlatformRail() {
   const counts = Object.fromEntries(CLIENT_PLATFORMS.map((p) => [p.id, 0]));
 
   for (const rel of base) {
+    if (!matchesGenreFilter(rel)) continue;
     if (state.lang !== 'all' && !(rel.languages || []).includes(state.lang)) continue;
     if (state.type !== 'all' && rel.type !== state.type) continue;
     const seen = new Set();
@@ -891,6 +921,7 @@ function renderPlatformRail() {
   }
 
   const totalMatching = base.filter((rel) => {
+    if (!matchesGenreFilter(rel)) return false;
     if (state.lang !== 'all' && !(rel.languages || []).includes(state.lang)) return false;
     if (state.type !== 'all' && rel.type !== state.type) return false;
     return true;
@@ -915,6 +946,50 @@ function renderPlatformRail() {
   }).join('');
 
   els.platformRail.innerHTML = allBtn + platBtns;
+}
+
+function renderGenreRail() {
+  if (!els.genreRail) return;
+  const base = getBaseDataset();
+  const counts = Object.fromEntries(CLIENT_GENRES.map((g) => [g.id, 0]));
+
+  for (const rel of base) {
+    if (state.platforms.size > 0 && !(rel.offers || []).some((o) => state.platforms.has(o.platformId))) continue;
+    if (state.lang !== 'all' && !(rel.languages || []).includes(state.lang)) continue;
+    if (state.type !== 'all' && rel.type !== state.type) continue;
+    for (const gt of rel.genreTags || []) {
+      if (counts[gt] !== undefined) counts[gt]++;
+    }
+  }
+
+  const allBtn = `
+    <button type="button" class="genre-chip ${state.genres.size === 0 ? 'is-active' : ''}" data-genre="all">
+      <span>All Genres</span>
+    </button>
+  `;
+
+  const genreBtns = CLIENT_GENRES.map((g) => {
+    const active = state.genres.has(g.id);
+    const count = counts[g.id] || 0;
+    return `
+      <button type="button" class="genre-chip ${active ? 'is-active' : ''}" data-genre="${g.id}">
+        <span>${escapeHtml(g.label)}</span>
+        ${count > 0 ? `<span class="chip-count">${count}</span>` : ''}
+      </button>
+    `;
+  }).join('');
+
+  els.genreRail.innerHTML = allBtn + genreBtns;
+}
+
+function renderGenrePills(release, limit = 2) {
+  const tags = (release.genreTags || []).slice(0, limit);
+  return tags
+    .map((id) => {
+      const label = CLIENT_GENRE_MAP[id]?.label || id;
+      return `<span class="genre-pill-tag">${escapeHtml(label)}</span>`;
+    })
+    .join('');
 }
 
 function getPreferredOffer(release) {
@@ -1035,6 +1110,7 @@ function renderCardMarkup(rel) {
         <h2 class="card-title" data-open-detail="${escapeHtml(rel.id)}">${escapeHtml(rel.displayTitle)}</h2>
         <div class="card-meta-row">
           ${renderLanguagePills(rel)}
+          ${renderGenrePills(rel, 2)}
         </div>
 
         <div class="card-user-bar">
@@ -1188,6 +1264,7 @@ function renderActiveBar(filteredCount) {
   const hasFilters =
     state.list !== 'all' ||
     state.platforms.size > 0 ||
+    state.genres.size > 0 ||
     state.lang !== 'all' ||
     state.type !== 'all' ||
     state.sort !== 'famous' ||
@@ -1206,6 +1283,7 @@ function renderActiveBar(filteredCount) {
 
 function renderAll() {
   renderPlatformRail();
+  renderGenreRail();
   updateMobileTabHighlight();
 
   if (state.loading) {
@@ -1279,6 +1357,7 @@ function renderAll() {
 
 function resetFilters() {
   state.platforms.clear();
+  state.genres.clear();
   state.lang = 'all';
   state.type = 'all';
   state.list = 'all';
@@ -1725,6 +1804,22 @@ function bindEvents() {
       state.platforms.delete(plat);
     } else {
       state.platforms.add(plat);
+    }
+    syncStateToURL();
+    renderAll();
+  });
+
+  // Genre rail delegation (multi-select toggle: Anime, Rom-Com, Action, etc.)
+  els.genreRail?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-genre]');
+    if (!btn) return;
+    const genre = btn.dataset.genre;
+    if (genre === 'all') {
+      state.genres.clear();
+    } else if (state.genres.has(genre)) {
+      state.genres.delete(genre);
+    } else {
+      state.genres.add(genre);
     }
     syncStateToURL();
     renderAll();
