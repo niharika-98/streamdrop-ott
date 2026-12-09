@@ -39,8 +39,15 @@ const state = {
   tmdbKey: localStorage.getItem(STORAGE_KEYS.TMDB_KEY) || '',
   authTab: 'login', // 'login' | 'signup'
   authPromptMessage: '',
-  pendingAction: null
+  pendingAction: null,
+  // Live all-catalog search state (fast debounced + cached)
+  searchResults: [],
+  searchLoading: false,
+  searchQueryResolved: ''
 };
+
+const searchCache = new Map();
+let searchAbortCtrl = null;
 
 // DOM References
 const els = {
@@ -666,11 +673,76 @@ async function fetchLiveReleases({ silent = false } = {}) {
 }
 
 function findReleaseById(id) {
-  return state.releases.find((r) => r.id === id) || account.findSaved(id) || null;
+  return (
+    state.releases.find((r) => r.id === id) ||
+    state.searchResults.find((r) => r.id === id) ||
+    account.findSaved(id) ||
+    null
+  );
+}
+
+async function triggerGlobalSearch(rawQuery) {
+  const q = String(rawQuery || '').trim();
+  if (q.length < 2 || state.list !== 'all') {
+    if (searchAbortCtrl) {
+      searchAbortCtrl.abort();
+      searchAbortCtrl = null;
+    }
+    state.searchResults = [];
+    state.searchLoading = false;
+    state.searchQueryResolved = '';
+    return;
+  }
+
+  const key = q.toLowerCase();
+  if (searchCache.has(key)) {
+    state.searchResults = searchCache.get(key);
+    state.searchLoading = false;
+    state.searchQueryResolved = q;
+    renderAll();
+    return;
+  }
+
+  if (searchAbortCtrl) searchAbortCtrl.abort();
+  const ctrl = new AbortController();
+  searchAbortCtrl = ctrl;
+  state.searchLoading = true;
+  renderActiveBar(getFilteredReleases().length);
+
+  try {
+    const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(q)}`), {
+      method: 'GET',
+      cache: 'no-store',
+      signal: ctrl.signal
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const results = Array.isArray(data.results) ? data.results : [];
+
+    // Cap cache size cleanly at 40 queries
+    if (searchCache.size >= 40) {
+      const oldestKey = searchCache.keys().next().value;
+      searchCache.delete(oldestKey);
+    }
+    searchCache.set(key, results);
+
+    if (state.q.trim().toLowerCase() === key) {
+      state.searchResults = results;
+      state.searchQueryResolved = q;
+      state.searchLoading = false;
+      renderAll();
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    if (state.q.trim().toLowerCase() === key) {
+      state.searchLoading = false;
+      renderAll();
+    }
+  }
 }
 
 // ============================================================================
-// Filtering, Sorting (Already Watched -> Bottom) & Rendering
+// Filtering, Sorting & Rendering
 // ============================================================================
 
 function getFameScore(item) {
@@ -721,11 +793,20 @@ function getBaseDataset() {
   return Object.values(lib[state.list] || {});
 }
 
+function matchesSearchRelevance(item, qLower) {
+  const title = (item.title || item.displayTitle || '').toLowerCase();
+  if (title === qLower) return 3;
+  if (title.startsWith(qLower)) return 2;
+  if (title.includes(qLower)) return 1;
+  return 0;
+}
+
 function getFilteredReleases() {
   const base = getBaseDataset();
   const qLower = state.q.toLowerCase();
+  const isGlobalSearch = state.list === 'all' && qLower.length >= 2;
 
-  const filtered = base.filter((rel) => {
+  const localMatches = base.filter((rel) => {
     if (state.platforms.size > 0) {
       const hasPlat = (rel.offers || []).some((o) => state.platforms.has(o.platformId));
       if (!hasPlat) return false;
@@ -752,7 +833,45 @@ function getFilteredReleases() {
     return true;
   });
 
-  return sortReleasesList(filtered);
+  if (!isGlobalSearch) {
+    return sortReleasesList(localMatches);
+  }
+
+  // Merge live drops + full-catalog search results seamlessly (deduplicated by ID & title+year)
+  const seenIds = new Set();
+  const seenTitleYears = new Set();
+  const merged = [];
+
+  for (const rel of localMatches) {
+    seenIds.add(rel.id);
+    seenTitleYears.add(`${(rel.title || '').toLowerCase()}::${rel.releaseYear || ''}`);
+    merged.push(rel);
+  }
+
+  for (const rel of state.searchResults || []) {
+    if (state.platforms.size > 0) {
+      const hasPlat = (rel.offers || []).some((o) => state.platforms.has(o.platformId));
+      if (!hasPlat) continue;
+    }
+    if (state.type !== 'all' && rel.type !== state.type) continue;
+
+    const tyKey = `${(rel.title || '').toLowerCase()}::${rel.releaseYear || ''}`;
+    if (seenIds.has(rel.id) || seenTitleYears.has(tyKey)) continue;
+    seenIds.add(rel.id);
+    seenTitleYears.add(tyKey);
+    merged.push(rel);
+  }
+
+  // Rank search results by title match relevance first, then fame/rating, then release date
+  merged.sort((a, b) => {
+    const relDiff = matchesSearchRelevance(b, qLower) - matchesSearchRelevance(a, qLower);
+    if (relDiff !== 0) return relDiff;
+    const fameDiff = getFameScore(b) - getFameScore(a);
+    if (fameDiff !== 0) return fameDiff;
+    return (b.movieReleaseTimestampMs || 0) - (a.movieReleaseTimestampMs || 0);
+  });
+
+  return merged;
 }
 
 function renderPlatformRail() {
@@ -902,7 +1021,11 @@ function renderCardMarkup(rel) {
 
       <div class="card-body">
         <div class="card-ist-time">
-          <span>OTT: ${escapeHtml(rel.shortDate)} · ${escapeHtml(rel.releaseTimeIST)}</span>
+          <span>${
+            rel.isCatalogSearch
+              ? (rel.offers?.length ? 'Streaming in India' : 'Catalog · Not on OTT yet')
+              : `OTT: ${escapeHtml(rel.shortDate)} · ${escapeHtml(rel.releaseTimeIST)}`
+          }</span>
         </div>
         ${
           rel.movieReleaseLabel
@@ -930,10 +1053,16 @@ function renderCardMarkup(rel) {
         </div>
 
         <div class="card-actions">
-          <button type="button" class="watch-btn" data-watch-release="${escapeHtml(rel.id)}" data-platform-id="${escapeHtml(primaryOffer?.platformId || '')}">
-            ${playIcon()}
-            <span>${state.directApp ? 'Open' : 'Watch on'} ${escapeHtml(primaryOffer?.shortLabel || 'OTT')}</span>
-          </button>
+          ${
+            primaryOffer
+              ? `<button type="button" class="watch-btn" data-watch-release="${escapeHtml(rel.id)}" data-platform-id="${escapeHtml(primaryOffer.platformId || '')}">
+                  ${playIcon()}
+                  <span>${state.directApp ? 'Open' : 'Watch on'} ${escapeHtml(primaryOffer.shortLabel || 'OTT')}</span>
+                </button>`
+              : `<button type="button" class="watch-btn" data-open-detail="${escapeHtml(rel.id)}">
+                  <span>View Details</span>
+                </button>`
+          }
           <button type="button" class="card-share-inline" data-share-release="${escapeHtml(rel.id)}" title="Share ${escapeHtml(rel.title)}" aria-label="Share ${escapeHtml(rel.title)}">
             ${shareIcon()}
           </button>
@@ -1066,7 +1195,12 @@ function renderActiveBar(filteredCount) {
 
   els.activeBar.hidden = !hasFilters;
   if (hasFilters) {
-    els.activeSummary.innerHTML = `Showing <strong>${filteredCount}</strong> ${filteredCount === 1 ? 'release' : 'releases'} for <strong>${escapeHtml(getCurrentFilterSummary())}</strong>`;
+    if (state.list === 'all' && state.q.length >= 2) {
+      const searchingSuffix = state.searchLoading ? ' · Searching all India OTTs…' : ' across all India OTTs';
+      els.activeSummary.innerHTML = `Showing <strong>${filteredCount}</strong> ${filteredCount === 1 ? 'result' : 'results'}${searchingSuffix} for <strong>"${escapeHtml(state.q)}"</strong>`;
+    } else {
+      els.activeSummary.innerHTML = `Showing <strong>${filteredCount}</strong> ${filteredCount === 1 ? 'release' : 'releases'} for <strong>${escapeHtml(getCurrentFilterSummary())}</strong>`;
+    }
   }
 }
 
@@ -1080,7 +1214,7 @@ function renderAll() {
     return;
   }
 
-  if (state.error && state.list === 'all') {
+  if (state.error && state.list === 'all' && state.q.length < 2) {
     els.activeBar.hidden = true;
     els.container.innerHTML = `
       <div class="state-panel">
@@ -1097,6 +1231,10 @@ function renderAll() {
   renderActiveBar(filtered.length);
 
   if (filtered.length === 0) {
+    if (state.searchLoading) {
+      renderSkeletons();
+      return;
+    }
     const isEtvOnly = state.platforms.size === 1 && state.platforms.has('etv') && !state.tmdbKey;
     const emptyTitles = {
       wishlist: 'Your Wishlist is empty',
@@ -1146,6 +1284,13 @@ function resetFilters() {
   state.list = 'all';
   state.sort = 'famous';
   state.q = '';
+  state.searchResults = [];
+  state.searchLoading = false;
+  state.searchQueryResolved = '';
+  if (searchAbortCtrl) {
+    searchAbortCtrl.abort();
+    searchAbortCtrl = null;
+  }
   applyControlsFromState();
   syncStateToURL();
   renderAll();
@@ -1245,7 +1390,20 @@ function renderDetailModal(rel) {
 
       <div>
         <div class="field-label" style="margin-bottom:8px;">Stream in India</div>
-        <div class="detail-offers-grid">${offersHtml}</div>
+        <div class="detail-offers-grid">${
+          offersHtml ||
+          `<div class="detail-offer-row">
+            <div class="detail-offer-info">
+              <span style="font-size:0.86rem;font-weight:600;">Not currently streaming on a tracked India OTT</span>
+              <span class="detail-offer-url">Save to your Wishlist to track it!</span>
+            </div>
+            ${
+              rel.justwatchUrl
+                ? `<a href="${escapeHtml(rel.justwatchUrl)}" target="_blank" rel="noopener noreferrer" class="secondary-btn" style="height:36px;font-size:0.8rem;">Check JustWatch</a>`
+                : ''
+            }
+          </div>`
+        }</div>
       </div>
 
       <div class="detail-meta-grid">
@@ -1464,20 +1622,45 @@ function setupPWA() {
 // ============================================================================
 
 function bindEvents() {
-  // Search input
+  // Search input: 0ms instant local match + 220ms debounced full-catalog India OTT search
   let searchTimer = null;
   els.searchInput.addEventListener('input', () => {
     state.q = els.searchInput.value.trim();
     els.searchClear.hidden = !state.q;
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
+
+    if (state.q.length < 2) {
+      state.searchResults = [];
+      state.searchLoading = false;
+      state.searchQueryResolved = '';
+      if (searchAbortCtrl) {
+        searchAbortCtrl.abort();
+        searchAbortCtrl = null;
+      }
       syncStateToURL();
       renderAll();
-    }, 120);
+      return;
+    }
+
+    // Immediate 0ms local filter pass
+    syncStateToURL();
+    renderAll();
+
+    // Fast debounced full-catalog India OTT search (~170-300ms)
+    searchTimer = setTimeout(() => {
+      triggerGlobalSearch(state.q);
+    }, 220);
   });
 
   els.searchClear.addEventListener('click', () => {
     state.q = '';
+    state.searchResults = [];
+    state.searchLoading = false;
+    state.searchQueryResolved = '';
+    if (searchAbortCtrl) {
+      searchAbortCtrl.abort();
+      searchAbortCtrl = null;
+    }
     els.searchInput.value = '';
     els.searchClear.hidden = true;
     syncStateToURL();
@@ -1743,6 +1926,9 @@ updateLiveISTClock();
 setInterval(updateLiveISTClock, 30000);
 account.hydrateFromServer();
 fetchLiveReleases({ silent: false });
+if (state.q.length >= 2 && state.list === 'all') {
+  triggerGlobalSearch(state.q);
+}
 if (state.authPromptMessage && !account.getUser()) {
   openAccountModal('login', state.authPromptMessage);
 }

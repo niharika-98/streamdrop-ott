@@ -475,3 +475,270 @@ export async function fetchJustWatchDailyReleases({ days = 14 } = {}) {
 
   return [...deduped.values()];
 }
+
+const SEARCH_TITLES_QUERY = `
+  query StreamDropSearchIndia(
+    $country: Country!
+    $language: Language!
+    $first: Int!
+    $filter: TitleFilter
+  ) {
+    popularTitles(country: $country, first: $first, filter: $filter) {
+      edges {
+        node {
+          __typename
+          id
+          objectId
+          objectType
+          content(country: $country, language: $language) {
+            title
+            originalTitle
+            fullPath
+            shortDescription
+            originalReleaseYear
+            originalReleaseDate
+            runtime
+            ageCertification
+            posterUrl
+            backdrops { backdropUrl }
+            genres { shortName translation(language: $language) }
+            scoring { imdbScore imdbVotes tmdbScore tmdbPopularity }
+            externalIds { imdbId tmdbId }
+            credits { role name }
+            clips { provider externalId name }
+            ... on MovieContent { productionCountries }
+            ... on ShowContent { productionCountries }
+          }
+          offers(country: $country, platform: WEB) {
+            monetizationType
+            presentationType
+            standardWebURL
+            deeplinkAndroid: deeplinkURL(platform: ANDROID)
+            deeplinkIos: deeplinkURL(platform: IOS)
+            audioLanguages
+            subtitleLanguages
+            package {
+              packageId
+              clearName
+              shortName
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+function formatSearchReleaseDate(dateStr, year) {
+  if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${months[m - 1]} ${d}, ${y}`;
+  }
+  return year ? String(year) : null;
+}
+
+function normalizeSearchOffers(rawOffers = [], title = '') {
+  // First try tracked India OTT subscription offers
+  const primary = normalizeOffers(rawOffers, title);
+  if (primary.offers.length > 0) return primary;
+
+  // Fallback: include Rent/Buy or other India platforms so searched titles always show where to watch
+  const byKey = new Map();
+  const allAudio = new Set();
+  const allSubtitles = new Set();
+
+  for (const offer of rawOffers) {
+    const mon = offer.monetizationType || 'FLATRATE';
+    if (!['FLATRATE', 'FREE', 'ADS', 'RENT', 'BUY'].includes(mon)) continue;
+    const rawShort = offer?.package?.shortName || 'ott';
+    const mappedId = JW_ALIAS_MAP[rawShort];
+    const plat = mappedId ? PLATFORM_BY_ID[mappedId] : null;
+    const key = mappedId || rawShort;
+
+    for (const lang of offer.audioLanguages || []) {
+      if (lang) allAudio.add(lang.toLowerCase().slice(0, 2));
+    }
+    for (const sub of offer.subtitleLanguages || []) {
+      if (sub) allSubtitles.add(sub.toLowerCase().slice(0, 2));
+    }
+
+    const qualityRank = QUALITY_RANK[offer.presentationType] || 1;
+    const monRank = MONETIZATION_RANK[mon] || 0;
+    const existing = byKey.get(key);
+
+    if (!existing || monRank > existing._monRank || (monRank === existing._monRank && qualityRank > existing._qualityRank)) {
+      const links = plat
+        ? buildDirectLinks({
+            platformId: plat.id,
+            webUrl: offer.standardWebURL,
+            deeplinkAndroid: offer.deeplinkAndroid,
+            deeplinkIos: offer.deeplinkIos,
+            title
+          })
+        : {
+            webUrl: offer.standardWebURL || `https://www.justwatch.com/in/search?q=${encodeURIComponent(title)}`,
+            appUri: offer.standardWebURL || `https://www.justwatch.com/in/search?q=${encodeURIComponent(title)}`,
+            iosUri: offer.deeplinkIos || offer.standardWebURL,
+            androidIntent: offer.deeplinkAndroid || offer.standardWebURL,
+            hasExactTitleUrl: Boolean(offer.standardWebURL)
+          };
+
+      const labelSuffix = mon === 'RENT' ? ' (Rent)' : (mon === 'BUY' ? ' (Buy)' : '');
+      byKey.set(key, {
+        platformId: plat ? plat.id : rawShort,
+        platformName: (plat ? plat.name : (offer.package?.clearName || 'OTT')) + labelSuffix,
+        shortLabel: (plat ? plat.shortLabel : (offer.package?.clearName || 'OTT')) + labelSuffix,
+        color: plat ? plat.color : '#2B2B36',
+        textColor: plat ? plat.textColor : '#F5F3EE',
+        monetizationType: mon,
+        quality: offer.presentationType === '_4K' ? '4K' : (offer.presentationType || 'HD'),
+        audioLanguages: [...new Set((offer.audioLanguages || []).map((l) => l.toLowerCase().slice(0, 2)))],
+        subtitleLanguages: [...new Set((offer.subtitleLanguages || []).map((l) => l.toLowerCase().slice(0, 2)))],
+        ...links,
+        _qualityRank: qualityRank,
+        _monRank: monRank
+      });
+    }
+  }
+
+  return {
+    offers: [...byKey.values()].slice(0, 4).map(({ _qualityRank, _monRank, ...rest }) => rest),
+    audioLanguages: [...allAudio],
+    subtitleLanguages: [...allSubtitles]
+  };
+}
+
+function inferSearchLanguages(content, audioLanguages) {
+  const langs = [];
+  const labelMap = { te: 'Telugu', en: 'English', hi: 'Hindi', ta: 'Tamil', ml: 'Malayalam', kn: 'Kannada' };
+  const orig = content?.originalTitle || '';
+  if (/[\u0C00-\u0C7F]/.test(orig)) langs.push('te');
+  if (/[\u0900-\u097F]/.test(orig)) langs.push('hi');
+  for (const l of audioLanguages || []) {
+    if (['te', 'en', 'hi'].includes(l) && !langs.includes(l)) langs.push(l);
+  }
+  if (langs.length === 0) {
+    const countries = (content?.productionCountries || []).map((c) => String(c).toUpperCase());
+    if (countries.includes('IN')) langs.push('hi');
+    else langs.push('en');
+  }
+  return {
+    primaryLanguage: langs[0],
+    languages: langs,
+    languageNames: langs.map((l) => labelMap[l] || l.toUpperCase())
+  };
+}
+
+/**
+ * Fast single-request search across the entire JustWatch India catalog
+ * (movies & web series from any year, across all India OTT platforms).
+ */
+export async function searchJustWatchIndia(searchQuery, { limit = 24 } = {}) {
+  const cleanQ = String(searchQuery || '').trim();
+  if (cleanQ.length < 2) return [];
+
+  const data = await queryJustWatch(
+    SEARCH_TITLES_QUERY,
+    {
+      country: 'IN',
+      language: 'en',
+      first: Math.min(30, Math.max(6, Number(limit) || 24)),
+      filter: { searchQuery: cleanQ }
+    },
+    5000
+  );
+
+  const edges = data?.popularTitles?.edges || [];
+  const results = [];
+
+  for (const edge of edges) {
+    const node = edge?.node;
+    const content = node?.content;
+    if (!node || !content?.title) continue;
+
+    const isSeries = node.__typename === 'Show' || node.objectType === 'SHOW';
+    const { offers, audioLanguages, subtitleLanguages } = normalizeSearchOffers(node.offers, content.title);
+
+    const posterUrl = resolveJustWatchImage(content.posterUrl, 's592');
+    const backdropUrl = resolveJustWatchImage(content.backdrops?.[0]?.backdropUrl, 's1440');
+    const genres = (content.genres || []).map((g) => g.translation || g.shortName).filter(Boolean).slice(0, 4);
+    const scoring = content.scoring || {};
+    const credits = content.credits || [];
+    const cast = credits.filter((c) => c.role === 'ACTOR').map((c) => c.name).slice(0, 6);
+    const directors = credits.filter((c) => c.role === 'DIRECTOR').map((c) => c.name).slice(0, 2);
+    const ytClip = (content.clips || []).find((c) => c.provider === 'YOUTUBE' && c.externalId);
+
+    const releaseYear = content.originalReleaseYear || null;
+    const exactDate = content.originalReleaseDate && /^\d{4}-\d{2}-\d{2}$/.test(content.originalReleaseDate)
+      ? content.originalReleaseDate
+      : (releaseYear ? `${releaseYear}-01-01` : null);
+    const movieReleaseLabel = formatSearchReleaseDate(content.originalReleaseDate, releaseYear);
+    const movieReleaseTimestampMs = exactDate ? Date.parse(`${exactDate}T00:00:00+05:30`) : 0;
+
+    const imdbScore = scoring?.imdbScore ? Number(Number(scoring.imdbScore).toFixed(1)) : null;
+    const imdbVotes = scoring?.imdbVotes || null;
+    const tmdbScore = scoring?.tmdbScore ? Number(Number(scoring.tmdbScore).toFixed(1)) : null;
+    const popularity = scoring?.tmdbPopularity || 0;
+
+    const rating = Number(imdbScore || tmdbScore || 0);
+    const votes = Number(imdbVotes || 0);
+    const voteConf = votes > 0 ? Math.log10(votes + 1) : (popularity > 0 ? Math.log10(popularity * 15 + 1) : 0);
+    const fameScore = Number(
+      ((rating > 0 ? rating * 10 + rating * voteConf * 3.5 : 0) +
+        (popularity > 0 ? Math.log10(popularity + 1) * 14 : 0) +
+        (votes >= 5000 ? 18 : (votes >= 1000 ? 10 : 0))).toFixed(2)
+    );
+
+    const langInfo = inferSearchLanguages(content, audioLanguages);
+    const fullPath = content.fullPath || null;
+
+    results.push({
+      id: `jw-${node.id}`,
+      source: 'justwatch-search',
+      isCatalogSearch: true,
+      type: isSeries ? 'series' : 'movie',
+      title: content.title,
+      seasonLabel: isSeries ? 'Web Series' : null,
+      displayTitle: content.title,
+      originalTitle: content.originalTitle || content.title,
+      synopsis: content.shortDescription || '',
+      releaseYear,
+      originalReleaseDate: content.originalReleaseDate || null,
+      movieReleaseDate: exactDate,
+      movieReleaseLabel,
+      movieReleaseTimestampMs,
+      runtimeMinutes: content.runtime || null,
+      ageCertification: content.ageCertification || null,
+      posterUrl,
+      backdropUrl,
+      genres,
+      imdbScore,
+      imdbVotes,
+      tmdbScore,
+      popularity,
+      fameScore,
+      cast,
+      directors,
+      trailerUrl: ytClip ? `https://www.youtube.com/watch?v=${ytClip.externalId}` : null,
+      productionCountries: (content.productionCountries || []).map((c) => String(c).toUpperCase()),
+      audioLanguages,
+      subtitleLanguages,
+      offers,
+      primaryPlatformId: offers[0]?.platformId || null,
+      externalIds: {
+        imdbId: content.externalIds?.imdbId || null,
+        tmdbId: content.externalIds?.tmdbId ? String(content.externalIds.tmdbId).split(':')[0] : null
+      },
+      justwatchUrl: fullPath ? `https://www.justwatch.com${fullPath}` : null,
+      releaseDateIST: exactDate || '',
+      releaseTimeIST: offers.length > 0 ? 'Streaming Now' : 'Catalog',
+      shortDate: movieReleaseLabel || (releaseYear ? String(releaseYear) : 'Catalog'),
+      dayLabel: movieReleaseLabel ? `Released · ${movieReleaseLabel}` : 'Catalog Match',
+      releaseTimestampMs: movieReleaseTimestampMs,
+      ...langInfo
+    });
+  }
+
+  return results;
+}

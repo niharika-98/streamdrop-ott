@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import compression from 'compression';
 import { getLiveIndiaReleases } from './services/releases.js';
+import { searchJustWatchIndia } from './services/justwatch.js';
 import { verifyTmdbKey } from './services/tmdb.js';
 import {
   hashPassword,
@@ -185,6 +186,27 @@ app.get('/api/releases', async (req, res) => {
       error: 'Unable to fetch live India OTT drops from JustWatch right now.',
       detail: err?.message || 'Upstream error',
       fetchedAt: formatISTNow()
+    });
+  }
+});
+
+app.get('/api/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) {
+      return res.json({ query: q, totalCount: 0, results: [] });
+    }
+    const results = await searchJustWatchIndia(q, { limit: 24 });
+    res.json({
+      query: q,
+      totalCount: results.length,
+      results
+    });
+  } catch (err) {
+    console.error('[StreamDrop] /api/search failed:', err);
+    res.status(502).json({
+      error: 'Unable to search India OTT catalog right now.',
+      detail: err?.message || 'Upstream error'
     });
   }
 });
