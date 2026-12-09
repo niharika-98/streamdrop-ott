@@ -30,7 +30,7 @@ const state = {
   platforms: new Set(), // empty = all platforms
   type: 'all', // 'all' | 'movie' | 'series'
   list: 'all', // 'all' | 'wishlist' | 'liked' | 'watched'
-  sort: 'ott', // 'ott' | 'release'
+  sort: 'famous', // 'famous' | 'release' | 'ott'
   days: 14,
   q: '',
   directApp: true, // Always ON by default
@@ -441,7 +441,7 @@ function readStateFromURL() {
   }
 
   const sort = params.get('sort');
-  state.sort = sort === 'release' ? 'release' : 'ott';
+  state.sort = ['famous', 'release', 'ott'].includes(sort) ? sort : 'famous';
 
   const days = parseInt(params.get('days'), 10);
   state.days = [7, 14, 30].includes(days) ? days : 14;
@@ -467,7 +467,7 @@ function syncStateToURL() {
   if (state.platforms.size > 0) params.set('platform', [...state.platforms].join(','));
   if (state.type !== 'all') params.set('type', state.type);
   if (state.list !== 'all') params.set('list', state.list);
-  if (state.sort !== 'ott') params.set('sort', state.sort);
+  if (state.sort !== 'famous') params.set('sort', state.sort);
   if (state.days !== 14) params.set('days', String(state.days));
   if (state.q) params.set('q', state.q);
   // Direct App defaults to ON, so only emit param when explicitly switched OFF
@@ -520,7 +520,8 @@ function getCurrentFilterSummary() {
   else parts.push('Telugu · English · Hindi');
   if (state.type === 'movie') parts.push('Movies');
   if (state.type === 'series') parts.push('Web Series');
-  if (state.sort === 'release') parts.push('By Movie Release Date');
+  if (state.sort === 'release') parts.push('By Release Date');
+  if (state.sort === 'ott') parts.push('By OTT Launch (IST)');
   if (state.q) parts.push(`"${state.q}"`);
   return parts.join(' · ');
 }
@@ -622,6 +623,18 @@ function findReleaseById(id) {
 // Filtering, Sorting (Already Watched -> Bottom) & Rendering
 // ============================================================================
 
+function getFameScore(item) {
+  if (typeof item.fameScore === 'number') return item.fameScore;
+  const rating = Number(item.imdbScore || item.tmdbScore || 0);
+  const votes = Number(item.imdbVotes || 0);
+  const pop = Number(item.popularity || 0);
+  const voteConf = votes > 0 ? Math.log10(votes + 1) : (pop > 0 ? Math.log10(pop * 15 + 1) : 0);
+  const ratingPart = rating > 0 ? rating * 10 + rating * voteConf * 3.5 : 0;
+  const popPart = pop > 0 ? Math.log10(pop + 1) * 14 : 0;
+  const fameBonus = votes >= 5000 ? 18 : (votes >= 1000 ? 10 : 0);
+  return Number((ratingPart + popPart + fameBonus).toFixed(2));
+}
+
 function sortReleasesList(list) {
   const copy = [...list];
   const pushWatchedToBottom = state.list !== 'watched';
@@ -633,21 +646,28 @@ function sortReleasesList(list) {
       if (aWatched !== bWatched) return aWatched - bWatched;
     }
 
+    if (state.sort === 'famous') {
+      const fameDiff = getFameScore(b) - getFameScore(a);
+      if (fameDiff !== 0) return fameDiff;
+      const relDiff = (b.movieReleaseTimestampMs || 0) - (a.movieReleaseTimestampMs || 0);
+      if (relDiff !== 0) return relDiff;
+      return (b.releaseTimestampMs || 0) - (a.releaseTimestampMs || 0);
+    }
+
     if (state.sort === 'release') {
       const relDiff = (b.movieReleaseTimestampMs || 0) - (a.movieReleaseTimestampMs || 0);
       if (relDiff !== 0) return relDiff;
-      const ottDiff = (b.releaseTimestampMs || 0) - (a.releaseTimestampMs || 0);
-      if (ottDiff !== 0) return ottDiff;
-    } else {
-      const ottDiff = (b.releaseTimestampMs || 0) - (a.releaseTimestampMs || 0);
-      if (ottDiff !== 0) return ottDiff;
-      const relDiff = (b.movieReleaseTimestampMs || 0) - (a.movieReleaseTimestampMs || 0);
-      if (relDiff !== 0) return relDiff;
+      const fameDiff = getFameScore(b) - getFameScore(a);
+      if (fameDiff !== 0) return fameDiff;
+      return (b.releaseTimestampMs || 0) - (a.releaseTimestampMs || 0);
     }
 
-    const scoreA = (a.imdbScore || a.tmdbScore || 0) * 10 + Math.min(a.popularity || 0, 50);
-    const scoreB = (b.imdbScore || b.tmdbScore || 0) * 10 + Math.min(b.popularity || 0, 50);
-    return scoreB - scoreA;
+    // state.sort === 'ott'
+    const ottDiff = (b.releaseTimestampMs || 0) - (a.releaseTimestampMs || 0);
+    if (ottDiff !== 0) return ottDiff;
+    const fameDiff = getFameScore(b) - getFameScore(a);
+    if (fameDiff !== 0) return fameDiff;
+    return (b.movieReleaseTimestampMs || 0) - (a.movieReleaseTimestampMs || 0);
   });
   return copy;
 }
@@ -984,6 +1004,7 @@ function renderTimeline(items) {
   }
 
   let sectionsHtml = [...groups.values()]
+    .sort((a, b) => b.date.localeCompare(a.date))
     .map(
       (group) => `
         <section class="timeline-day-group">
@@ -1043,7 +1064,7 @@ function renderActiveBar(filteredCount) {
     state.platforms.size > 0 ||
     state.lang !== 'all' ||
     state.type !== 'all' ||
-    state.sort !== 'ott' ||
+    state.sort !== 'famous' ||
     Boolean(state.q);
 
   els.activeBar.hidden = !hasFilters;
@@ -1126,7 +1147,7 @@ function resetFilters() {
   state.lang = 'all';
   state.type = 'all';
   state.list = 'all';
-  state.sort = 'ott';
+  state.sort = 'famous';
   state.q = '';
   applyControlsFromState();
   syncStateToURL();
@@ -1556,9 +1577,10 @@ function bindEvents() {
     renderAll();
   });
 
-  // Sort selector (OTT Launch IST vs Movie/Series Release Date)
+  // Sort selector (Top Rated & Famous | Latest Release Date | Latest OTT Launch IST)
   els.sortSelect.addEventListener('change', () => {
-    state.sort = els.sortSelect.value === 'release' ? 'release' : 'ott';
+    const val = els.sortSelect.value;
+    state.sort = ['famous', 'release', 'ott'].includes(val) ? val : 'famous';
     syncStateToURL();
     renderAll();
   });

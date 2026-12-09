@@ -237,13 +237,30 @@ function classifyLanguages(item) {
 }
 
 /**
- * Orchestrates live India OTT release fetching, strict 2-year movie/series release
- * filtering, Telugu/English/Hindi classification, IST drop stamping, and dual sorting
- * (by newest OTT launch IST or newest movie/series release date).
+ * Computes a combined rating + fame score for ordering well-known & high-rated
+ * titles at the top within the selected time frame.
  */
-export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '', sort = 'ott' } = {}) {
+function computeFameRatingScore(item) {
+  const rating = Number(item.imdbScore || item.tmdbScore || 0);
+  const votes = Number(item.imdbVotes || 0);
+  const pop = Number(item.popularity || 0);
+
+  const voteConf = votes > 0 ? Math.log10(votes + 1) : (pop > 0 ? Math.log10(pop * 15 + 1) : 0);
+  const ratingPart = rating > 0 ? rating * 10 + rating * voteConf * 3.5 : 0;
+  const popPart = pop > 0 ? Math.log10(pop + 1) * 14 : 0;
+  const fameBonus = votes >= 5000 ? 18 : (votes >= 1000 ? 10 : 0);
+
+  return Number((ratingPart + popPart + fameBonus).toFixed(2));
+}
+
+/**
+ * Orchestrates live India OTT release fetching, strict 2-year movie/series release
+ * filtering, Telugu/English/Hindi classification, IST drop stamping, and sorting
+ * (default: Top Rated & Famous first, then newest release date).
+ */
+export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '', sort = 'famous' } = {}) {
   const clampedDays = Math.max(1, Math.min(30, Number(days) || 14));
-  const sortMode = sort === 'release' ? 'release' : 'ott';
+  const sortMode = ['famous', 'release', 'ott'].includes(sort) ? sort : 'famous';
   const todayIST = getISTDateString();
   const twoYearCutoffDate = getTwoYearCutoffIST();
 
@@ -283,34 +300,39 @@ export async function getLiveIndiaReleases({ days = 14, tmdbApiKey = '', sort = 
     });
 
     const { _orderIndex, dropDateIST, tmdbOriginalLanguage, ...cleanItem } = item;
+    const fameScore = computeFameRatingScore(cleanItem);
+
     releases.push({
       ...cleanItem,
       ...recency,
       ...langInfo,
-      ...istMeta
+      ...istMeta,
+      fameScore
     });
   }
 
-  // Sort strictly by either newest OTT launch (IST) or newest Movie/Series release date
+  // Sort: default 'famous' puts highest-rated & most famous first, then newest release date
   releases.sort((a, b) => {
+    if (sortMode === 'famous') {
+      if (b.fameScore !== a.fameScore) return b.fameScore - a.fameScore;
+      if (b.movieReleaseTimestampMs !== a.movieReleaseTimestampMs) {
+        return b.movieReleaseTimestampMs - a.movieReleaseTimestampMs;
+      }
+      return b.releaseTimestampMs - a.releaseTimestampMs;
+    }
     if (sortMode === 'release') {
       if (b.movieReleaseTimestampMs !== a.movieReleaseTimestampMs) {
         return b.movieReleaseTimestampMs - a.movieReleaseTimestampMs;
       }
-      if (b.releaseTimestampMs !== a.releaseTimestampMs) {
-        return b.releaseTimestampMs - a.releaseTimestampMs;
-      }
-    } else {
-      if (b.releaseTimestampMs !== a.releaseTimestampMs) {
-        return b.releaseTimestampMs - a.releaseTimestampMs;
-      }
-      if (b.movieReleaseTimestampMs !== a.movieReleaseTimestampMs) {
-        return b.movieReleaseTimestampMs - a.movieReleaseTimestampMs;
-      }
+      if (b.fameScore !== a.fameScore) return b.fameScore - a.fameScore;
+      return b.releaseTimestampMs - a.releaseTimestampMs;
     }
-    const scoreA = (a.imdbScore || a.tmdbScore || 0) * 10 + Math.min(a.popularity || 0, 50);
-    const scoreB = (b.imdbScore || b.tmdbScore || 0) * 10 + Math.min(b.popularity || 0, 50);
-    return scoreB - scoreA;
+    // sortMode === 'ott'
+    if (b.releaseTimestampMs !== a.releaseTimestampMs) {
+      return b.releaseTimestampMs - a.releaseTimestampMs;
+    }
+    if (b.fameScore !== a.fameScore) return b.fameScore - a.fameScore;
+    return b.movieReleaseTimestampMs - a.movieReleaseTimestampMs;
   });
 
   // Compute summary stats

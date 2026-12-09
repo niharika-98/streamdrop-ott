@@ -172,7 +172,7 @@ app.put('/api/user/library', async (req, res) => {
 app.get('/api/releases', async (req, res) => {
   try {
     const days = Math.max(1, Math.min(30, parseInt(req.query.days, 10) || 14));
-    const sort = req.query.sort === 'release' ? 'release' : 'ott';
+    const sort = ['famous', 'release', 'ott'].includes(req.query.sort) ? req.query.sort : 'famous';
     const tmdbApiKey = typeof req.headers['x-tmdb-key'] === 'string'
       ? req.headers['x-tmdb-key'].trim()
       : '';
